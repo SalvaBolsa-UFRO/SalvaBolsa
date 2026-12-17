@@ -54,7 +54,7 @@ jobs:
 
       - name: Preparar la base y aplicar migraciones
         env:
-          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
         run: >-
           psql --set ON_ERROR_STOP=1
           --file=db/SalvaBolsa_PostgreSQL.sql
@@ -64,5 +64,5 @@ jobs:
 
       - name: Ejecutar la suite del backend
         env:
-          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
         run: python -m pytest -q -ra
