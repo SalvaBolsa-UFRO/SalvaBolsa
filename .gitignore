@@ -2,6 +2,7 @@
 __pycache__/
 .pytest_cache/
 .env
+/deploy/*.env
 *.pgpass
 
 # Material local de desarrollo

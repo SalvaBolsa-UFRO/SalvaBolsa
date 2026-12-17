@@ -1,0 +1,89 @@
+name: salvabolsa
+
+x-backend: &backend
+  image: salvabolsa-backend:actual
+  restart: unless-stopped
+  env_file: backend.env
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    env_file: db.env
+    environment:
+      POSTGRES_DB: salvabolsa
+      TZ: America/Santiago
+    volumes:
+      - datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "salvabolsa"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from urllib.request import urlopen
+          import psycopg
+          urlopen("http://127.0.0.1:8000/openapi.json", timeout=3).close()
+          with psycopg.connect(connect_timeout=3) as db:
+              db.execute("SELECT numero FROM salvabolsa.pedidos LIMIT 0")
+      interval: 30s
+      start_period: 20s
+      start_interval: 3s
+      timeout: 8s
+      retries: 2
+
+  planificador:
+    <<: *backend
+    command: ["python", "-m", "app.jobs.planificador"]
+    environment:
+      PGAPPNAME: salvabolsa-planificador
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import psycopg
+          from app.jobs.planificador import BLOQUEO
+          with psycopg.connect(connect_timeout=3) as db:
+              activo = db.execute("""
+                  SELECT 1 FROM pg_locks JOIN pg_stat_activity USING (pid)
+                  WHERE locktype = 'advisory' AND granted AND classid = 0
+                    AND objid = %s AND objsubid = 1 AND datname = current_database()
+                    AND application_name = 'salvabolsa-planificador'
+              """, (BLOQUEO,)).fetchone()
+              raise SystemExit(0 if activo else 1)
+      interval: 30s
+      start_period: 20s
+      start_interval: 3s
+      timeout: 8s
+      retries: 2
+
+  web:
+    image: salvabolsa-frontend:actual
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/main.dart.js"]
+      interval: 30s
+      start_period: 15s
+      start_interval: 3s
+      timeout: 5s
+      retries: 2
+
+volumes:
+  datos:
