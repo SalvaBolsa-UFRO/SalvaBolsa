@@ -12,8 +12,9 @@ y los cambios en `develop` solo ejecutan las comprobaciones.
 
 La VPS recibe imágenes comprimidas. Los despliegues mantienen PostgreSQL y
 su volumen, y dejan intactos los archivos de configuración del servidor.
-Las migraciones se gestionan por separado. Si cambia el contrato entre la
-API y la web, publica primero un backend compatible con ambas versiones.
+El receptor del backend respalda y migra la base antes de actualizar la API y el
+planificador. **En una VPS ya preparada**, sigue la [actualización del receptor y
+la guía de aprobación](migraciones.md). Omite la inicialización de la base.
 
 ## 1. Preparar la VPS una vez
 
@@ -23,8 +24,8 @@ El usuario de despliegue debe poder ejecutar Docker sin interacción. Usa
 una cuenta dedicada y limita quién puede publicar cambios en `main`.
 
 1. En `/opt/salvabolsa`, instala `compose.yaml` y `recibir.sh` de esta carpeta.
-   Conserva los finales de línea LF. Coloca los directorios `db/` y `migrations/`
-   del backend junto al archivo de Compose para preparar la base inicial.
+   Conserva los finales de línea LF. En instalaciones nuevas copia también
+   `db/SalvaBolsa_PostgreSQL.sql`. La imagen trae las migraciones.
 2. En ese mismo directorio crea `db.env` con una línea
    `POSTGRES_PASSWORD=...` para el administrador de PostgreSQL. Copia
    `backend.env.example` como `backend.env`, completa las variables y usa
@@ -61,30 +62,26 @@ GRANT CREATE ON DATABASE salvabolsa TO salvabolsa;
 \q
 ```
 
-Aplica los archivos una sola vez y en orden desde `/opt/salvabolsa`.
+En esa base nueva, aplica el esquema inicial una vez desde `/opt/salvabolsa`.
 
 ```bash
-(
-  set -e
-  for archivo in db/SalvaBolsa_PostgreSQL.sql migrations/001_fechas_plantillas.sql \
-      migrations/002_idempotencia.sql migrations/003_numero_pedido.sql
-  do
-    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U salvabolsa -d salvabolsa < "$archivo"
-  done
-)
+docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U salvabolsa -d salvabolsa \
+  < db/SalvaBolsa_PostgreSQL.sql
+docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d salvabolsa \
+  -c 'REVOKE CREATE ON DATABASE salvabolsa FROM salvabolsa'
 ```
 
-Si ya hay datos, comprueba qué migraciones están aplicadas en esa base y
-prepara un respaldo antes de aplicar únicamente las pendientes. Si usas
-PostgreSQL externo, adapta la conexión y las dependencias de Compose antes
-de iniciar los servicios.
+El primer despliegue aplicará las migraciones. El respaldo usa el servicio
+`db` local de este Compose. Una base externa necesitaría su propio mecanismo
+de respaldo y la correspondiente adaptación del receptor.
 
 ## 2. Conectar los repositorios
 
 Usa un par SSH exclusivo por repositorio. En `~/.ssh/authorized_keys` del usuario
 de despliegue, agrega una línea por clave pública. Sustituye cada marcador por
 la línea pública completa, incluido su tipo. El [comando restringido de OpenSSH](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)
-entrega al receptor el SHA solicitado mediante `SSH_ORIGINAL_COMMAND`.
+entrega al receptor `migrar-v1 <SHA>` para el backend o el SHA para el frontend
+mediante `SSH_ORIGINAL_COMMAND`.
 
 ```text
 restrict,command="/bin/bash /opt/salvabolsa/recibir.sh backend" CLAVE_PUBLICA_BACKEND

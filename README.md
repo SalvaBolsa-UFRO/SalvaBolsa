@@ -5,6 +5,8 @@
 Cada `push` a `main` que supera las pruebas publica la API y el planificador.
 La [guía de despliegue](deploy/README.md) cubre la preparación de la VPS,
 el entorno `vps` de ambos repositorios y la recuperación ante fallos.
+El [receptor con migraciones](deploy/migraciones.md) debe instalarse una vez
+antes de integrar el nuevo workflow en `main`.
 
 ## Desarrollo local
 
@@ -22,12 +24,13 @@ Sobre una base vacía, aplicar una vez y en este orden:
 
 ```powershell
 psql -v ON_ERROR_STOP=1 -f db/SalvaBolsa_PostgreSQL.sql
-psql -v ON_ERROR_STOP=1 -f migrations/001_fechas_plantillas.sql
-psql -v ON_ERROR_STOP=1 -f migrations/002_idempotencia.sql
-psql -v ON_ERROR_STOP=1 -f migrations/003_numero_pedido.sql
+if ($LASTEXITCODE -ne 0) { throw "Falló el esquema inicial" }
+.venv/Scripts/python.exe -m app.migraciones plan
+.venv/Scripts/python.exe -m app.migraciones aplicar
 ```
 
-La migración 001 exige plantillas vacías. Configurar la zona del servidor/base
+En una base existente omitir el esquema inicial. Consultar la [guía de migraciones](migrations/README.md)
+si el plan requiere revisión. La migración 001 exige plantillas vacías. Configurar la zona del servidor/base
 en `America/Santiago`; las fechas llevan zona y los importes son pesos enteros.
 Los estados admitidos están en `docs/estados_bd.md`.
 
@@ -85,7 +88,7 @@ $temporalSalva = Join-Path ([IO.Path]::GetTempPath()) ('salvabolsa-pytest-' + [g
 ```
 
 Para integración, configurar `PG*` apuntando a una **base desechable** con el
-esquema y las tres migraciones aplicados y permisos para crear/eliminar esquemas.
+esquema y todas las migraciones aplicadas y permisos para crear/eliminar esquemas.
 Establecer `SALVA_TEST_POSTGRES=1` y ejecutar el mismo comando con una carpeta
 temporal nueva. Los fixtures de T18 crean y eliminan su propio esquema aislado.
 No ejecutar el planificador externo contra esa base durante las pruebas.

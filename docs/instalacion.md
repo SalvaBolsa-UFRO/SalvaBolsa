@@ -5,7 +5,7 @@
 Git, Python 3.12, uv y un servidor PostgreSQL 17 con las herramientas `psql` y `createdb`. Los ejemplos usan PowerShell. Ejecutar desde la raíz del repositorio.
 
 ```powershell
-git clone https://github.com/ohc7u7/SalvaBolsa.git
+git clone https://github.com/SalvaBolsa-UFRO/SalvaBolsa.git
 cd SalvaBolsa
 git switch develop
 uv venv --python 3.12 .venv
@@ -30,15 +30,10 @@ psql -X -Atc 'SELECT current_database(), current_user'
 Desde la raíz del repositorio, aplicar el esquema inicial y luego las migraciones en orden. Cada archivo se aplica una vez a esa base.
 
 ```powershell
-foreach ($archivo in @(
-    'db/SalvaBolsa_PostgreSQL.sql'
-    'migrations/001_fechas_plantillas.sql'
-    'migrations/002_idempotencia.sql'
-    'migrations/003_numero_pedido.sql'
-)) {
-    psql -X -v ON_ERROR_STOP=1 -f $archivo
-    if ($LASTEXITCODE -ne 0) { throw "Falló $archivo" }
-}
+psql -X -v ON_ERROR_STOP=1 -f db/SalvaBolsa_PostgreSQL.sql
+if ($LASTEXITCODE -ne 0) { throw "Falló el esquema inicial" }
+.venv/Scripts/python.exe -m app.migraciones plan
+.venv/Scripts/python.exe -m app.migraciones aplicar
 ```
 
 Si se restaura una copia, comprobar qué migraciones contiene antes de aplicar las pendientes. [Detalle de las migraciones](../migrations/README.md).
@@ -89,7 +84,7 @@ El contrato versionado está en `docs/openapi.yaml`. Para ejecutar también las 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Para integración, crear una base **exclusiva de pruebas**, por ejemplo `salvabolsa_pruebas`, con el mismo propietario. Establecer `PGDATABASE` con ese nombre y aplicar allí el esquema inicial y las migraciones 001 a 003 con el bloque anterior. Comprobar que el archivo de contraseñas permite el acceso a esa base.
+Para integración, crear una base **exclusiva de pruebas**, por ejemplo `salvabolsa_pruebas`, con el mismo propietario. Establecer `PGDATABASE` con ese nombre y aplicar allí el esquema inicial y las migraciones con el bloque anterior. Comprobar que el archivo de contraseñas permite el acceso a esa base.
 
 ```powershell
 $env:PGDATABASE = 'salvabolsa_pruebas'
