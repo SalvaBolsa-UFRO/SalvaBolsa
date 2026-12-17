@@ -1,5 +1,13 @@
 # Backend de SalvaBolsa
 
+## Despliegue en la VPS
+
+Cada `push` a `main` que supera las pruebas publica la API y el planificador.
+La [guía de despliegue](deploy/README.md) cubre la preparación de la VPS,
+el entorno `vps` de ambos repositorios y la recuperación ante fallos.
+
+## Desarrollo local
+
 Desde la raíz del repositorio, en PowerShell, usar Python con las dependencias
 fijadas en `requirements.txt`:
 
