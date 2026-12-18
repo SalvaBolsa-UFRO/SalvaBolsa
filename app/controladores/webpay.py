@@ -18,11 +18,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix='/pagos/webpay', tags=['Reservas y Pagos'])
 
-ESTILO = ('body{font-family:system-ui,sans-serif;background:#fbf7ef;color:#1f3d2b;display:grid;'
+ESTILO = ('body{font-family:system-ui,sans-serif;background:#fbf9f4;color:#1b1c19;display:grid;'
           'place-items:center;min-height:100vh;margin:0;text-align:center}'
-          'main{max-width:22rem;padding:2rem}'
+          'main{max-width:22rem;padding:2rem}h1{color:#012d1d}'
           'button,a{display:inline-block;margin-top:1rem;padding:.8rem 1.4rem;border:0;border-radius:999px;'
-          'background:#1f3d2b;color:#fbf7ef;font:inherit;font-weight:600;text-decoration:none}')
+          'background:#1b4332;color:#fbf9f4;font:inherit;font-weight:600;text-decoration:none}')
 
 
 def pagina(titulo, contenido, estado=200, politica=None, nonce=None, cabeza=''):

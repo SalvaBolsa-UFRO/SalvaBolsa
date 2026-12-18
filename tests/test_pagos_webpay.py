@@ -461,3 +461,9 @@ def test_pg_pago_terminado_enlaza_a_mis_rescates(pg, pagado, monkeypatch):
     filas(pg, "UPDATE salvabolsa.pagos SET estado='RECHAZADO',url_retorno=NULL RETURNING id")
     res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
     assert 'Este pago ya terminó' in res.text and ENLACE in res.text
+
+
+def test_paginas_usan_los_colores_de_la_app(cliente):
+    # Mismos colores que lib/app/tema.dart del front (crema, verde, texto): se ven en la web y en el teléfono.
+    pagina = ir(cliente, 'x' * 64).text
+    assert all(color in pagina for color in ('#fbf9f4', '#1b4332', '#1b1c19'))
