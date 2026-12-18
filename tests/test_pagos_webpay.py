@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.integraciones import webpay
 from app.main import app
 from app.servicios import eventos_pago, pagos_webpay, reloj
-from test_carrito import AHORA, filas, pg  # noqa: F401
+from test_carrito import AHORA, agregar, filas, pg  # noqa: F401
 from test_credenciales import claves  # noqa: F401
 from test_eventos_pago import SECRETO, enviar
 from test_pagos import pagar, pedido, transbank  # noqa: F401
@@ -397,3 +397,45 @@ def test_pg_retorno_no_redirige_fuera_de_la_web(pg, pagado, webpay_responde, des
     res = volver(pg['cliente'], token_ws=pagado['sesionPagoId'])
     assert res.status_code == 200 and 'location' not in res.headers
     assert 'Este pago ya terminó' in res.text and 'evil' not in res.text
+
+
+@pytest.fixture
+def otro_pagado(pg, firmar, transbank):  # noqa: F811
+    """Un segundo pago de Transbank, de otro vecino, creado después del primero."""
+    headers = firmar(pg['nuevo_vecino'](), rol='VECINO')
+    res = agregar(pg, pg['publicar'](), headers=headers)
+    assert res.status_code == 201, res.text
+    res = pagar(pg, res.json()['pedidos'][0]['pedidoId'], headers=headers)
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def test_pg_conciliar_espera_antes_de_reintentar(pg, pagado, conciliacion):
+    # Sin respuesta de Transbank no se reintenta en cada ciclo de 10 s: se espera ~1/4 de la edad del pago.
+    llamadas = conciliacion(webpay.Resultado('SIN_RESPUESTA'), minutos=20)
+    assert pagos_webpay.conciliar() == 0 and pagos_webpay.conciliar() == 0
+    assert llamadas == [pagado['sesionPagoId']]
+    # A los 20 min se reprograma para los 25 (20 + 20/4): a los 24 aún no se consulta.
+    # (La lista de llamadas del fixture es una sola y acumula.)
+    conciliacion(webpay.Resultado('SIN_RESPUESTA'), minutos=24)
+    assert pagos_webpay.conciliar() == 0 and len(llamadas) == 1
+    conciliacion(webpay.Resultado('INICIADO'), minutos=26)
+    assert pagos_webpay.conciliar() == 1 and llamadas == [pagado['sesionPagoId']] * 2
+
+
+def test_pg_conciliar_atascado_no_bloquea_nuevos(pg, pagado, otro_pagado, conciliacion):
+    # Un pago que no se resuelve (monto distinto) no ocupa el lugar de los más nuevos en cada ciclo.
+    conciliacion(webpay.Resultado('APROBADO', pagado['monto'] + 1, 'x', 'status=AUTHORIZED'))
+    assert pagos_webpay.conciliar(1) == 0
+    llamadas = conciliacion(webpay.Resultado('INICIADO'))
+    assert pagos_webpay.conciliar(1) == 1
+    # Los dos se crearon en el mismo instante: el orden entre ellos no importa, sí que no se repita.
+    assert sorted(llamadas) == sorted([pagado['sesionPagoId'], otro_pagado['sesionPagoId']])
+
+
+def test_pg_conciliar_respeta_el_tope_por_ciclo(pg, pagado, otro_pagado, conciliacion, monkeypatch):
+    # Con Transbank lento, un ciclo no retiene al planificador: el resto queda para el siguiente.
+    monkeypatch.setattr(pagos_webpay, 'PRESUPUESTO', 0)
+    llamadas = conciliacion(webpay.Resultado('INICIADO'))
+    assert pagos_webpay.conciliar() == 1 and len(llamadas) == 1
+    assert pagos_webpay.conciliar() == 1 and len(llamadas) == 2

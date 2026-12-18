@@ -1,6 +1,7 @@
 """Pagos con Webpay Plus: lo que responde Transbank se aplica como un evento de pago más."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
+import time
 from uuid import UUID
 
 import psycopg
@@ -120,22 +121,40 @@ def retorno(parametros):
     raise invalida()
 
 
+# Tope de cada ciclo: con Transbank lento, el resto de las tareas del planificador no espera.
+PRESUPUESTO = 30
+
+
+def espera(pago, instante):
+    """Próxima consulta de un pago sin resolver: 1/4 de su edad, entre 1 minuto y 6 horas."""
+    return instante + min(timedelta(hours=6), max(timedelta(minutes=1), (instante - pago['creado_at']) / 4))
+
+
 def conciliar(limite=20, *, verificar=None):
     """Pagos que no volvieron de Webpay: después de los 10 min del formulario se resuelven con Transbank.
 
-    El estado de una transacción se puede consultar hasta 7 días después de creada.
+    El estado de una transacción se puede consultar hasta 7 días después de creada. Un pago que no se
+    resuelve (Transbank no responde, monto distinto) se reprograma en su operación de pago y no ocupa
+    el lugar de los más nuevos en cada ciclo.
     """
     if type(limite) is not int or limite < 1:
         raise ValueError('Límite inválido.')
     with psycopg.connect(row_factory=dict_row) as conn:
         instante = reloj.ahora(conn)
-        candidatos = conn.execute(CONSULTA + """pa.estado='PENDIENTE' AND pa.sesion_externa_id IS NOT NULL
+        candidatos = conn.execute("""SELECT pa.id,pa.pedido_id,pa.monto_clp,pa.estado,pa.url_retorno,
+                pa.sesion_externa_id,pa.creado_at,p.numero
+            FROM salvabolsa.pagos pa JOIN salvabolsa.pedidos p ON p.id=pa.pedido_id
+            JOIN salvabolsa.operaciones_pasarela o ON o.pago_id=pa.id AND o.tipo='PAGO'
+            WHERE pa.proveedor=%s AND pa.estado='PENDIENTE' AND pa.sesion_externa_id IS NOT NULL
             AND pa.creado_at <= %s - interval '11 minutes' AND pa.creado_at > %s - interval '7 days'
-            ORDER BY pa.creado_at,pa.id LIMIT %s""", (webpay.TRANSBANK, instante, instante, limite)).fetchall()
-    cambiados = 0
+            AND (o.proximo_intento_at IS NULL OR o.proximo_intento_at <= %s)
+            ORDER BY coalesce(o.proximo_intento_at, pa.creado_at),pa.id LIMIT %s""",
+            (webpay.TRANSBANK, instante, instante, instante, limite)).fetchall()
+    cambiados, inicio = 0, time.monotonic()
     for pago in candidatos:
         if verificar:
             verificar()
+        respuesta = None
         try:
             # Commit tardío si pagó sin volver; si no pagó, el estado sigue INITIALIZED y el pago vence.
             resultado = webpay.confirmar(pago['sesion_externa_id'])
@@ -143,7 +162,17 @@ def conciliar(limite=20, *, verificar=None):
                 respuesta = vencer(pago)
             else:
                 respuesta = aplicar(pago, resultado, 'tbk:' + pago['sesion_externa_id'])
-            cambiados += int(bool(respuesta) and respuesta['resultado'] == 'PROCESADO')
         except Exception:
             logger.error('Webpay: no se pudo conciliar el pago %s.', pago['id'])
+        if respuesta and respuesta['resultado'] == 'PROCESADO':
+            cambiados += 1
+        else:
+            try:
+                with psycopg.connect() as conn:
+                    conn.execute("""UPDATE salvabolsa.operaciones_pasarela SET proximo_intento_at=%s
+                        WHERE pago_id=%s AND tipo='PAGO'""", (espera(pago, instante), pago['id']))
+            except Exception:
+                logger.error('Webpay: no se pudo reprogramar el pago %s.', pago['id'])
+        if time.monotonic() - inicio >= PRESUPUESTO:
+            break
     return cambiados
