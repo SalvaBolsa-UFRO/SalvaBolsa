@@ -8,6 +8,14 @@ x-backend: &backend
     db:
       condition: service_healthy
 
+# En la VPS, solo importar las dependencias de la sonda supera los 10 segundos.
+x-salud-backend: &salud-backend
+  interval: 45s
+  start_period: 60s
+  start_interval: 10s
+  timeout: 35s
+  retries: 2
+
 services:
   db:
     image: postgres:17
@@ -29,6 +37,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
+      <<: *salud-backend
       test:
         - CMD
         - python
@@ -39,11 +48,6 @@ services:
           urlopen("http://127.0.0.1:8000/openapi.json", timeout=3).close()
           with psycopg.connect(connect_timeout=3) as db:
               db.execute("SELECT numero FROM salvabolsa.pedidos LIMIT 0")
-      interval: 30s
-      start_period: 20s
-      start_interval: 3s
-      timeout: 8s
-      retries: 2
 
   planificador:
     <<: *backend
@@ -51,6 +55,7 @@ services:
     environment:
       PGAPPNAME: salvabolsa-planificador
     healthcheck:
+      <<: *salud-backend
       test:
         - CMD
         - python
@@ -66,11 +71,6 @@ services:
                     AND application_name = 'salvabolsa-planificador'
               """, (BLOQUEO,)).fetchone()
               raise SystemExit(0 if activo else 1)
-      interval: 30s
-      start_period: 20s
-      start_interval: 3s
-      timeout: 8s
-      retries: 2
 
   web:
     image: salvabolsa-frontend:actual

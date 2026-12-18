@@ -6,13 +6,17 @@ sha=${SSH_ORIGINAL_COMMAND:-}
 case "${1:-}" in
   backend)
     servicios=(api planificador)
+    espera_salud=270
     if [[ "$sha" != "migrar-v1 "* ]]; then
       echo "El backend requiere el protocolo migrar-v1." >&2
       exit 2
     fi
     sha=${sha#* }
     ;;
-  frontend) servicios=(web) ;;
+  frontend)
+    servicios=(web)
+    espera_salud=100
+    ;;
   *) echo "Componente desconocido." >&2; exit 2 ;;
 esac
 if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -40,7 +44,7 @@ if [[ "$revision" != "$sha" ]]; then
 fi
 
 arrancar() {
-  "${compose[@]}" up -d --wait --wait-timeout 100 --pull never --no-deps "${servicios[@]}"
+  "${compose[@]}" up -d --wait --wait-timeout "$espera_salud" --pull never --no-deps "${servicios[@]}"
 }
 
 migrador() {
