@@ -298,8 +298,10 @@ def test_inventario_accesos_identificadores():
     from test_retiros_fondos import ACCESOS_RETIROS_FONDOS
     from app.main import app
     # Los retiros usan su escenario de cuenta cifrada y prueban acceso ajeno con 404.
+    # Públicas: el detalle de una bolsa y la página de Webpay, donde el token de Transbank identifica el pago.
+    publicas = {('get', '/publicaciones/{publicacionId}'), ('get', '/pagos/webpay/{token}/ir')}
     assert {(m, p) for m, p in operaciones(app.openapi(), '/api/v1') if '{' in p} == {
-        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS | {('get', '/publicaciones/{publicacionId}')}
+        (m, p) for m, p, _, _ in ACCESOS} | ACCESOS_RETIROS_FONDOS | publicas
 
 
 @pytest.mark.parametrize('metodo,path,cuerpo,rol', ACCESOS)

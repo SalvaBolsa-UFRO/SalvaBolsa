@@ -1714,6 +1714,38 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /pagos/webpay/{token}/ir:
+    get:
+      tags: [Reservas y Pagos]
+      operationId: irAWebpay
+      summary: Navegador — envía al vecino al formulario de Webpay Plus
+      description: |
+        **RF-21.** Con `SALVABOLSA_PASARELA=transbank`, `urlPago` de `iniciarPago` apunta aquí. Webpay Plus exige un
+        `POST` con `token_ws`; esta página HTML lo envía sola (y muestra un botón si el navegador no ejecuta
+        JavaScript). No requiere sesión: el token de Transbank identifica el pago. Responde sin caché, sin `Referer`
+        y con una política de contenido que solo permite enviar el formulario a Transbank.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: Token de la transacción de Webpay (64 caracteres hexadecimales).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Formulario que se envía solo a Webpay.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Token con formato inválido o sin pago de Transbank.
+          content:
+            text/html:
+              schema:
+                type: string
+
   /vecinos/me/pedidos:
     get:
       tags: [Reservas y Pagos]
