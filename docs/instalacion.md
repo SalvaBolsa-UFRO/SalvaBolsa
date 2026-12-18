@@ -62,13 +62,41 @@ Ejecutar en la terminal que iniciará la API las asignaciones PowerShell que imp
 
 ### Arranque
 
-Configura `SALVABOLSA_WEB_ORIGINS` con los orígenes que admite CORS, separados por comas. En desarrollo, `SALVABOLSA_GEOCODIFICACION=simulador` y `SALVABOLSA_PASARELA=simulador` seleccionan las integraciones simuladas.
+Configura `SALVABOLSA_WEB_ORIGINS` con los orígenes que admite CORS, separados por comas. En desarrollo, `SALVABOLSA_GEOCODIFICACION=simulador` y `SALVABOLSA_PASARELA=simulador` seleccionan las integraciones simuladas. Para pagar con Webpay Plus, ver [Webpay Plus](#webpay-plus).
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 La documentación interactiva de la API está en `/docs`.
+
+### Webpay Plus
+
+Con `SALVABOLSA_PASARELA=transbank`, los pagos y los reembolsos usan Webpay Plus de Transbank. Las transferencias a los comercios siguen simuladas, porque Webpay Plus no paga a cuentas de terceros.
+
+| Variable | Uso |
+| --- | --- |
+| `SALVABOLSA_PASARELA` | `transbank` usa Webpay Plus para pagos y reembolsos; `simulador`, la pasarela simulada. |
+| `SALVABOLSA_API_URL` | URL de la API sin `/api/v1`, por ejemplo `http://127.0.0.1:8000`. Webpay devuelve el navegador a `/api/v1/pagos/webpay/retorno`. |
+| `SALVABOLSA_TRANSBANK_AMBIENTE` | `integracion` (por defecto) o `produccion`. |
+| `SALVABOLSA_TRANSBANK_CODIGO` y `SALVABOLSA_TRANSBANK_API_KEY` | Código de comercio y llave secreta. En integración, si faltan las dos, se usan las credenciales públicas de prueba de Transbank. En producción son obligatorias. |
+
+Cómo funciona:
+
+- `iniciarPago` devuelve como `urlPago` una página de la API que envía el formulario a Webpay, porque Webpay exige un `POST` con `token_ws`. El token dura 5 minutos; después, un nuevo `iniciarPago` crea otra transacción.
+- Al terminar, Webpay devuelve el navegador a la API. La API confirma la transacción y redirige a la `urlRetorno` del último dispositivo que inició el pago. Si es `salvabolsa://`, muestra un enlace para volver a la app.
+- Si el vecino anula, el pago queda rechazado y puede reintentar. Si se agota el tiempo del formulario, el pago vence.
+- Si el vecino cierra el navegador antes de volver, el planificador consulta la transacción 11 minutos después de creada: la confirma si se pagó o vence el pago si no.
+- El reembolso de un pago tardío o duplicado anula la transacción en Webpay y queda confirmado en la misma llamada.
+
+Para probar en integración, usar estas tarjetas en el formulario de Webpay, con CVV `123` y cualquier fecha de vencimiento. Cuando pida autenticarse, usar RUT `11.111.111-1` y clave `123`.
+
+| Tarjeta | Número | Resultado |
+| --- | --- | --- |
+| VISA crédito | `4051 8856 0044 6623` | Aprobada |
+| Mastercard crédito | `5186 0595 5959 0568` | Rechazada |
+
+En el teléfono, con la app apuntando a `http://127.0.0.1:8000`, ejecutar `adb reverse tcp:8000 tcp:8000`. Así el navegador del teléfono también abre la página de pago y la vuelta desde Webpay.
 
 En otra terminal con las mismas variables de conexión, claves e integraciones, inicia el planificador desde la raíz del repositorio:
 

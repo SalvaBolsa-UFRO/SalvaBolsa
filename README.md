@@ -46,7 +46,13 @@ $env:SALVABOLSA_QR_PUBLIC_KEY = Get-Content (Join-Path $clavesSalva 'qr_publica.
 $env:SALVABOLSA_CODIGO_KEY = Get-Content (Join-Path $clavesSalva 'codigo.key') -Raw
 $env:SALVABOLSA_GEOCODIFICACION = 'simulador'
 $env:SALVABOLSA_PASARELA = 'simulador'
+# Para pagar con Webpay Plus (integración) en vez del simulador:
+# $env:SALVABOLSA_PASARELA = 'transbank'
+# $env:SALVABOLSA_API_URL = 'http://127.0.0.1:8000'
 ```
+
+Las variables de Webpay Plus y las tarjetas de prueba están en
+[la guía de instalación](docs/instalacion.md#webpay-plus).
 
 Configurar también secretos distintos para `SALVABOLSA_PASARELA_SECRETO`
 (firma HMAC de eventos) y `SALVABOLSA_SCHEDULER_KEY` (procesos internos).
