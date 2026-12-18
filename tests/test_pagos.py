@@ -360,3 +360,28 @@ def test_pg_url_retorno_ultimo_inicio(pg, pedido):
     assert web.json()['sesionPagoId'] == app_movil.json()['sesionPagoId']
     assert filas(pg, 'SELECT url_retorno FROM salvabolsa.pagos') == [
         {'url_retorno': 'salvabolsa://app/vecino/resultado'}]
+
+
+@pytest.mark.parametrize('misma_clave', [False, True])
+def test_pg_transbank_inicios_cruzados_no_pisan_el_token(pg, pedido, monkeypatch, misma_clave):
+    # Un segundo inicio termina mientras el primero espera a Transbank: gana el token ya guardado.
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'transbank')
+    monkeypatch.setenv('SALVABOLSA_API_URL', 'http://api.test')
+    clave, respuestas, creadas = uuid4(), [], []
+    def crear(**kw):
+        creadas.append(kw)
+        token = f'{len(creadas):02x}' * 32
+        if len(creadas) == 1:
+            otra = clave if misma_clave else uuid4()
+            respuestas.append(pagos.iniciar(pg['vecino'], UUID(pedido['pedidoId']),
+                                            IniciarPagoRequest(**CUERPO), otra))
+        return token
+    monkeypatch.setattr(webpay, 'crear', crear)
+    primera = pagar(pg, pedido['pedidoId'], clave)
+    assert primera.status_code == 201, primera.text
+    guardado, = filas(pg, 'SELECT sesion_externa_id FROM salvabolsa.pagos')
+    referencia, = filas(pg, "SELECT referencia_externa FROM salvabolsa.operaciones_pasarela WHERE tipo='PAGO'")
+    tokens = {primera.json()['sesionPagoId'], respuestas[0].cuerpo['sesionPagoId'],
+              guardado['sesion_externa_id'], referencia['referencia_externa']}
+    assert tokens == {'02' * 32}
+    assert pagar(pg, pedido['pedidoId'], clave).json()['sesionPagoId'] == '02' * 32

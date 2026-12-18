@@ -142,6 +142,11 @@ def finalizar(vecino, pedido_id, clave, pago_id, intento, sesion):
             conn.execute("""UPDATE salvabolsa.intentos_pasarela SET terminado_at=%s,resultado=%s
                 WHERE id=%s""", (instante, resultado, intento))
             auditar(conn, vecino, 'intentos_pasarela', intento, 'EN_CURSO', resultado)
+        if sesion is not None and pago['sesion_externa_id'] and pago['sesion_externa_id'] != sesion.sesion_id:
+            # Otro inicio guardó su sesión mientras esta se creaba: gana la guardada y la nueva se
+            # abandona (en Webpay, cada transacción tiene su propio token).
+            sesion = pasarela.SesionExterna(pago['sesion_externa_id'],
+                                            pasarela.url_sesion(pago['sesion_externa_id'], pago['proveedor']))
         if sesion is not None:
             conn.execute('UPDATE salvabolsa.pagos SET sesion_externa_id=%s WHERE id=%s',
                          (sesion.sesion_id, pago_id))
