@@ -125,8 +125,9 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$dir/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$dir/known_hosts"
           unset VPS_SSH_KEY
+          # SSH reintenta la conexión inicial antes de ejecutar el receptor de migraciones.
           docker image save "$IMAGEN:$GITHUB_SHA" | gzip -1 | \
             ssh -T -i "$dir/key" -p "$VPS_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/known_hosts" \
-              -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+              -o ConnectionAttempts=3 -o ConnectTimeout=20 -o ServerAliveInterval=15 \
               "$VPS_USER@$VPS_HOST" "migrar-v1 $GITHUB_SHA"
