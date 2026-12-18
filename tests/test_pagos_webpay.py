@@ -99,6 +99,12 @@ def test_pg_webhook_simulador_no_toca_pago_transbank(pg, pagado, monkeypatch):
 RESULTADO = 'https://web.test/vecino/carrito/resultado'
 
 
+@pytest.fixture(autouse=True)
+def origen_web(monkeypatch):
+    # La vuelta solo redirige a la web configurada (los mismos orígenes de CORS) o a la app.
+    monkeypatch.setenv('SALVABOLSA_WEB_ORIGINS', 'https://web.test')
+
+
 def volver(cliente, **parametros):
     return cliente.get('/api/v1/pagos/webpay/retorno', params=parametros, follow_redirects=False)
 
@@ -380,3 +386,14 @@ def test_pg_anulado_y_luego_token_ws_no_confirma(pg, pagado, webpay_responde):
     assert volver(pg['cliente'], token_ws=token).status_code == 303
     assert llamadas == []
     assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'RECHAZADO'}]
+
+
+
+@pytest.mark.parametrize('destino', ['https://evil.example/vecino', 'https://web.test@evil.example/x',
+                                     'http://web.test/vecino', '//evil.example/x'])
+def test_pg_retorno_no_redirige_fuera_de_la_web(pg, pagado, webpay_responde, destino):
+    webpay_responde(webpay.Resultado('INICIADO'))
+    filas(pg, 'UPDATE salvabolsa.pagos SET url_retorno=%s RETURNING id', (destino,))
+    res = volver(pg['cliente'], token_ws=pagado['sesionPagoId'])
+    assert res.status_code == 200 and 'location' not in res.headers
+    assert 'Este pago ya terminó' in res.text and 'evil' not in res.text

@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.integraciones import webpay
+from app.nucleo.configuracion import origenes_web
 from app.nucleo.errores import ErrorAPI
 from app.servicios import pagos_webpay, reembolsos
 
@@ -35,9 +36,19 @@ def pagina(titulo, contenido, estado=200, politica=None, nonce=None, cabeza=''):
     return HTMLResponse(cuerpo, status_code=estado, headers=cabeceras)
 
 
+def de_la_web(url):
+    """La URL pertenece a uno de los orígenes de la web (SALVABOLSA_WEB_ORIGINS, los mismos de CORS)."""
+    partes = urlsplit(url)
+    origen = f'{partes.scheme}://{partes.netloc}'.lower()
+    return bool(partes.scheme and partes.netloc) and origen in {o.rstrip('/').lower() for o in origenes_web()}
+
+
 def volver(url):
-    """Lleva al vecino a la página de resultado que pidió la web o la app al iniciar el pago."""
-    if not url:
+    """Lleva al vecino a la página de resultado que pidió la web o la app al iniciar el pago.
+
+    Solo redirige a la web configurada o a la app: la API no sirve de trampolín hacia otros sitios.
+    """
+    if not url or (urlsplit(url).scheme != 'salvabolsa' and not de_la_web(url)):
         return pagina('Pago terminado', '<h1>Este pago ya terminó</h1>'
                       '<p>Revisa el estado de tu pedido en Mis rescates.</p>')
     if urlsplit(url).scheme == 'salvabolsa':

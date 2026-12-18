@@ -1804,7 +1804,8 @@ paths:
               schema:
                 type: string
         '303':
-          description: Redirige a la `urlRetorno` con que se inició el pago.
+          description: Redirige a la `urlRetorno` con que se inició el pago, si pertenece a uno de los orígenes de
+            `SALVABOLSA_WEB_ORIGINS`. Otras URL http o https reciben la página «Este pago ya terminó».
         '400':
           description: Parámetros que no corresponden a una vuelta de Webpay.
           content:
@@ -1852,7 +1853,8 @@ paths:
               schema:
                 type: string
         '303':
-          description: Redirige a la `urlRetorno` con que se inició el pago.
+          description: Redirige a la `urlRetorno` con que se inició el pago, si pertenece a uno de los orígenes de
+            `SALVABOLSA_WEB_ORIGINS`. Otras URL http o https reciben la página «Este pago ya terminó».
         '400':
           description: Cuerpo o parámetros que no corresponden a una vuelta de Webpay.
           content:

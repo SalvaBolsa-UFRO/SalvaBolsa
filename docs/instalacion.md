@@ -84,7 +84,7 @@ Con `SALVABOLSA_PASARELA=transbank`, los pagos y los reembolsos usan Webpay Plus
 Cómo funciona:
 
 - `iniciarPago` devuelve como `urlPago` una página de la API que envía el formulario a Webpay, porque Webpay exige un `POST` con `token_ws`. El token dura 5 minutos; después, un nuevo `iniciarPago` crea otra transacción.
-- Al terminar, Webpay devuelve el navegador a la API. La API confirma la transacción y redirige a la `urlRetorno` del último dispositivo que inició el pago. Si es `salvabolsa://`, muestra un enlace para volver a la app.
+- Al terminar, Webpay devuelve el navegador a la API. La API confirma la transacción y redirige a la `urlRetorno` del último dispositivo que inició el pago, solo si pertenece a un origen de `SALVABOLSA_WEB_ORIGINS`. Si es `salvabolsa://`, muestra un enlace para volver a la app.
 - Si el vecino anula, el pago queda rechazado y puede reintentar. Si se agota el tiempo del formulario, el pago vence.
 - Si el vecino cierra el navegador antes de volver, el planificador consulta la transacción 11 minutos después de creada: la confirma si se pagó o vence el pago si no.
 - El reembolso de un pago tardío o duplicado anula la transacción en Webpay y queda confirmado en la misma llamada.
