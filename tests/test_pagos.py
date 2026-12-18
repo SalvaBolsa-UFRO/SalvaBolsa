@@ -12,7 +12,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app.esquemas.pago import AceptacionesPreCompra, IniciarPagoRequest, SesionPago
-from app.integraciones import pasarela
+from app.integraciones import pasarela, webpay
 from app.main import app
 from app.servicios import auditoria, pagos, reloj
 from app.nucleo.errores import ErrorAPI
@@ -301,3 +301,87 @@ def test_pg_fallo_auditoria_revierte(pg, pedido, monkeypatch, fase):
         monkeypatch.setattr(pasarela, 'crear_sesion', real)
         assert pagar(pg, pedido['pedidoId'], clave).status_code == 201
         assert len(filas(pg, 'SELECT id FROM salvabolsa.pagos')) == 1
+
+
+TOKEN = 'cd' * 32
+
+
+@pytest.fixture
+def transbank(monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'transbank')
+    monkeypatch.setenv('SALVABOLSA_API_URL', 'http://api.test')
+    creadas = []
+    def crear(**kw):
+        creadas.append(kw)
+        return f'{len(creadas):02x}' * 32
+    monkeypatch.setattr(webpay, 'crear', crear)
+    return creadas
+
+
+def test_pg_transbank_guarda_proveedor(pg, pedido, transbank):
+    res = pagar(pg, pedido['pedidoId'])
+    assert res.status_code == 201, res.text
+    token = res.json()['sesionPagoId']
+    assert res.json()['urlPago'] == f'http://api.test/api/v1/pagos/webpay/{token}/ir'
+    pago, = filas(pg, 'SELECT * FROM salvabolsa.pagos')
+    assert (pago['proveedor'], pago['sesion_externa_id']) == ('TRANSBANK', token)
+    operacion, = filas(pg, 'SELECT * FROM salvabolsa.operaciones_pasarela')
+    assert operacion['proveedor'] == 'TRANSBANK'
+    assert transbank == [dict(pago_id=pago['id'], numero_pedido=pedido['numeroPedido'], monto=pedido['total'])]
+    otra = pagar(pg, pedido['pedidoId'])
+    assert otra.json()['urlPago'] == res.json()['urlPago'] and len(transbank) == 1
+
+
+@pytest.mark.parametrize('segundos,reutiliza', [(299, True), (300, False)])
+def test_pg_transbank_no_reutiliza_sesion_de_mas_de_5_minutos(pg, pedido, transbank, monkeypatch,
+                                                              segundos, reutiliza):
+    # El token de Webpay vive 5 minutos: después hay que crear otra transacción.
+    primero = pagar(pg, pedido['pedidoId'])
+    assert primero.status_code == 201, primero.text
+    monkeypatch.setattr(reloj, 'ahora', lambda c: AHORA + timedelta(seconds=segundos))
+    segundo = pagar(pg, pedido['pedidoId'])
+    assert segundo.status_code == 201, segundo.text
+    misma = segundo.json()['sesionPagoId'] == primero.json()['sesionPagoId']
+    assert misma is reutiliza
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.pagos')) == (1 if reutiliza else 2)
+
+
+def test_pg_guarda_url_retorno(pg, pedido):
+    res = pagar(pg, pedido['pedidoId'])
+    assert res.status_code == 201, res.text
+    assert filas(pg, 'SELECT url_retorno FROM salvabolsa.pagos') == [{'url_retorno': CUERPO['urlRetorno']}]
+
+
+def test_pg_url_retorno_ultimo_inicio(pg, pedido):
+    # Empezó en la web y vuelve a pagar desde el teléfono: el pago vuelve a la app.
+    web = pagar(pg, pedido['pedidoId'], cuerpo=CUERPO | {'urlRetorno': 'https://web.test/vecino/resultado'})
+    app_movil = pagar(pg, pedido['pedidoId'], cuerpo=CUERPO | {'urlRetorno': 'salvabolsa://app/vecino/resultado'})
+    assert web.status_code == app_movil.status_code == 201
+    assert web.json()['sesionPagoId'] == app_movil.json()['sesionPagoId']
+    assert filas(pg, 'SELECT url_retorno FROM salvabolsa.pagos') == [
+        {'url_retorno': 'salvabolsa://app/vecino/resultado'}]
+
+
+@pytest.mark.parametrize('misma_clave', [False, True])
+def test_pg_transbank_inicios_cruzados_no_pisan_el_token(pg, pedido, monkeypatch, misma_clave):
+    # Un segundo inicio termina mientras el primero espera a Transbank: gana el token ya guardado.
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'transbank')
+    monkeypatch.setenv('SALVABOLSA_API_URL', 'http://api.test')
+    clave, respuestas, creadas = uuid4(), [], []
+    def crear(**kw):
+        creadas.append(kw)
+        token = f'{len(creadas):02x}' * 32
+        if len(creadas) == 1:
+            otra = clave if misma_clave else uuid4()
+            respuestas.append(pagos.iniciar(pg['vecino'], UUID(pedido['pedidoId']),
+                                            IniciarPagoRequest(**CUERPO), otra))
+        return token
+    monkeypatch.setattr(webpay, 'crear', crear)
+    primera = pagar(pg, pedido['pedidoId'], clave)
+    assert primera.status_code == 201, primera.text
+    guardado, = filas(pg, 'SELECT sesion_externa_id FROM salvabolsa.pagos')
+    referencia, = filas(pg, "SELECT referencia_externa FROM salvabolsa.operaciones_pasarela WHERE tipo='PAGO'")
+    tokens = {primera.json()['sesionPagoId'], respuestas[0].cuerpo['sesionPagoId'],
+              guardado['sesion_externa_id'], referencia['referencia_externa']}
+    assert tokens == {'02' * 32}
+    assert pagar(pg, pedido['pedidoId'], clave).json()['sesionPagoId'] == '02' * 32

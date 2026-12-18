@@ -85,25 +85,30 @@ def preparar(vecino, pedido_id, datos, clave):
             if pago['estado'] not in {'CREADO', 'PENDIENTE'} or pago['vence_at'] <= instante:
                 raise ErrorAPI(409, 'TRANSICION_NO_PERMITIDA', 'Este intento de pago ya terminó.')
         else:
+            # El token de Webpay vive 5 minutos: pasado ese plazo se crea otra transacción.
             pago = conn.execute("""SELECT * FROM salvabolsa.pagos WHERE pedido_id=%s
                 AND estado IN ('CREADO','PENDIENTE') AND vence_at>%s
-                ORDER BY creado_at,id LIMIT 1 FOR UPDATE""", (pedido_id, instante)).fetchone()
+                AND NOT (proveedor='TRANSBANK' AND creado_at <= %s - interval '5 minutes')
+                ORDER BY creado_at,id LIMIT 1 FOR UPDATE""", (pedido_id, instante, instante)).fetchone()
         if pago is None:
+            proveedor = pasarela.proveedor_pagos()
             externa = uuid5(NAMESPACE_URL, f'salvabolsa:pago:{vecino}:{clave}')
             pago = conn.execute("""INSERT INTO salvabolsa.pagos
-                (pedido_id,proveedor,idempotencia,monto_clp,vence_at,creado_at)
-                VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
-                (pedido_id, pasarela.PROVEEDOR, externa, pedido['total_clp'],
-                 pedido['vence_retencion_at'], instante)).fetchone()
+                (pedido_id,proveedor,idempotencia,monto_clp,vence_at,creado_at,url_retorno)
+                VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                (pedido_id, proveedor, externa, pedido['total_clp'],
+                 pedido['vence_retencion_at'], instante, datos.urlRetorno)).fetchone()
             auditar(conn, vecino, 'pagos', pago['id'], None, 'CREADO')
             operacion = conn.execute("""INSERT INTO salvabolsa.operaciones_pasarela
                 (tipo,pago_id,idempotencia,proveedor,reintentar_hasta,creada_at)
                 VALUES ('PAGO',%s,%s,%s,%s,%s) RETURNING *""",
-                (pago['id'], externa, pasarela.PROVEEDOR, pago['vence_at'], instante)).fetchone()
+                (pago['id'], externa, proveedor, pago['vence_at'], instante)).fetchone()
             auditar(conn, vecino, 'operaciones_pasarela', operacion['id'], None, 'PENDIENTE')
         else:
             operacion = conn.execute('SELECT * FROM salvabolsa.operaciones_pasarela WHERE pago_id=%s',
                                     (pago['id'],)).fetchone()
+            # Vuelve al último dispositivo que inició el pago: la web o la app.
+            conn.execute('UPDATE salvabolsa.pagos SET url_retorno=%s WHERE id=%s', (datos.urlRetorno, pago['id']))
         conn.execute("""UPDATE salvabolsa.pedidos SET aceptacion_version='1.0', aceptacion_at=%s
             WHERE id=%s""", (instante, pedido_id))
         auditoria.registrar(conn, actor_tipo='VECINO', actor_usuario_id=vecino,
@@ -137,6 +142,11 @@ def finalizar(vecino, pedido_id, clave, pago_id, intento, sesion):
             conn.execute("""UPDATE salvabolsa.intentos_pasarela SET terminado_at=%s,resultado=%s
                 WHERE id=%s""", (instante, resultado, intento))
             auditar(conn, vecino, 'intentos_pasarela', intento, 'EN_CURSO', resultado)
+        if sesion is not None and pago['sesion_externa_id'] and pago['sesion_externa_id'] != sesion.sesion_id:
+            # Otro inicio guardó su sesión mientras esta se creaba: gana la guardada y la nueva se
+            # abandona (en Webpay, cada transacción tiene su propio token).
+            sesion = pasarela.SesionExterna(pago['sesion_externa_id'],
+                                            pasarela.url_sesion(pago['sesion_externa_id'], pago['proveedor']))
         if sesion is not None:
             conn.execute('UPDATE salvabolsa.pagos SET sesion_externa_id=%s WHERE id=%s',
                          (sesion.sesion_id, pago_id))
@@ -176,7 +186,7 @@ def iniciar(vecino, pedido_id, datos, clave):
     pedido, pago, intento = preparado
     sesion = None
     if pago['sesion_externa_id']:
-        sesion = pasarela.SesionExterna(pago['sesion_externa_id'], pasarela.url_sesion(pago['sesion_externa_id']))
+        sesion = pasarela.SesionExterna(pago['sesion_externa_id'], pasarela.url_sesion(pago['sesion_externa_id'], pago['proveedor']))
     else:
         try:
             sesion = pasarela.crear_sesion(pago_id=pago['id'], idempotencia=pago['idempotencia'],

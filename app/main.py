@@ -18,6 +18,7 @@ from .controladores.pagos import router as pagos
 from .controladores.publicaciones import router as publicaciones
 from .controladores.retiros import router as retiros
 from .controladores.webhooks import router as webhooks
+from .controladores.webpay import router as webpay
 
 
 class Aplicacion(FastAPI):
@@ -59,3 +60,5 @@ app.include_router(publicaciones, prefix="/api/v1")
 app.include_router(retiros, prefix="/api/v1")
 
 app.include_router(webhooks, prefix="/api/v1")
+
+app.include_router(webpay, prefix="/api/v1")

@@ -5,7 +5,7 @@ import logging
 import psycopg
 from psycopg.rows import dict_row
 
-from app.integraciones import pasarela
+from app.integraciones import pasarela, webpay
 from . import estados, idempotencia, movimientos, reloj
 
 logger = logging.getLogger(__name__)
@@ -103,10 +103,12 @@ def preparar(identificador):
         auditar(conn, 'intentos_pasarela', intento, None, 'EN_CURSO')
         eventos = conn.execute('SELECT count(*) AS n FROM salvabolsa.eventos_pasarela WHERE operacion_id=%s',
                                (operacion['id'],)).fetchone()['n']
-        return reembolso, intento, eventos
+        pago = conn.execute('SELECT proveedor,sesion_externa_id FROM salvabolsa.pagos WHERE id=%s',
+                            (reembolso['pago_id'],)).fetchone()
+        return reembolso, intento, eventos, pago
 
 
-def finalizar(identificador, intento, referencia, eventos_previos):
+def finalizar(identificador, intento, referencia, eventos_previos, confirmado=False):
     with psycopg.connect(row_factory=dict_row) as conn:
         reembolso, operacion = bloquear(conn, identificador)
         instante = reloj.ahora(conn)
@@ -118,6 +120,12 @@ def finalizar(identificador, intento, referencia, eventos_previos):
             conn.execute('UPDATE salvabolsa.operaciones_pasarela SET referencia_externa=%s WHERE id=%s',
                          (referencia, operacion['id']))
         if reembolso['estado'] == 'CONFIRMADO':
+            return
+        if referencia and confirmado:
+            # Webpay responde la anulación en la misma llamada: equivale a REEMBOLSO_COMPLETADO.
+            pedido = conn.execute("""SELECT p.comercio_id FROM salvabolsa.pedidos p
+                JOIN salvabolsa.pagos pa ON pa.pedido_id=p.id WHERE pa.id=%s""", (reembolso['pago_id'],)).fetchone()
+            evento(conn, reembolso, operacion, pedido, 'REEMBOLSO_COMPLETADO', instante)
             return
         # Un evento o un intento posterior prevalece sobre esta respuesta tardía.
         ultimo = conn.execute("""SELECT id FROM salvabolsa.intentos_pasarela
@@ -145,14 +153,16 @@ def enviar_uno(identificador):
         preparado = preparar(identificador)
         if preparado is None:
             return False
-        reembolso, intento, eventos = preparado
+        reembolso, intento, eventos, pago = preparado
         referencia = None
         try:
             referencia = pasarela.reembolsar(pago_id=reembolso['pago_id'],
-                idempotencia=reembolso['idempotencia'], monto=reembolso['monto_clp'])
+                idempotencia=reembolso['idempotencia'], monto=reembolso['monto_clp'],
+                proveedor=pago['proveedor'], sesion_externa_id=pago['sesion_externa_id'])
         except pasarela.ErrorPasarela:
             pass
-        finalizar(reembolso['id'], intento, referencia, eventos)
+        finalizar(reembolso['id'], intento, referencia, eventos,
+                  confirmado=pago['proveedor'] == webpay.TRANSBANK)
         return True
 
 

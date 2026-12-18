@@ -129,3 +129,10 @@ def test_senales_y_restauracion(monkeypatch, senal):
     monkeypatch.setattr(planificador, 'ejecutar', ejecutar)
     planificador.main()
     assert set(restaurados) == {planificador.signal.SIGINT, planificador.signal.SIGTERM}
+
+
+def test_tareas_incluye_conciliar_webpay():
+    from app.servicios import pagos_webpay, vencimientos
+    # Después de liberar retenciones: un pago que llega tarde usa la lógica de pago tardío.
+    assert planificador.TAREAS.index(pagos_webpay.conciliar) > planificador.TAREAS.index(
+        vencimientos.liberar_retenciones)

@@ -1714,6 +1714,160 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /pagos/webpay/{token}/ir:
+    get:
+      tags: [Reservas y Pagos]
+      operationId: irAWebpay
+      summary: Navegador — envía al vecino al formulario de Webpay Plus
+      description: |
+        **RF-21.** Con `SALVABOLSA_PASARELA=transbank`, `urlPago` de `iniciarPago` apunta aquí. Webpay Plus exige un
+        `POST` con `token_ws`; esta página HTML lo envía sola (y muestra un botón si el navegador no ejecuta
+        JavaScript). No requiere sesión: el token de Transbank identifica el pago. Responde sin caché, sin `Referer`
+        y con una política de contenido que solo permite enviar el formulario a Transbank.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: Token de la transacción de Webpay (64 caracteres hexadecimales).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Formulario que se envía solo a Webpay.
+          content:
+            text/html:
+              schema:
+                type: string
+        '303':
+          description: El pago ya terminó; redirige a la `urlRetorno` con que se inició.
+        '404':
+          description: Token con formato inválido o sin pago de Transbank.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /pagos/webpay/retorno:
+    get:
+      tags: [Reservas y Pagos]
+      operationId: volverDeWebpay
+      summary: Navegador — vuelta desde Webpay Plus
+      description: |
+        **RF-21.** `return_url` de las transacciones de Webpay Plus. El vecino vuelve con `token_ws` (pago aprobado o
+        rechazado); la API confirma la transacción con Transbank (commit) y aplica el resultado con la misma lógica
+        que `recibirEventoPago`: un mismo token tiene un solo efecto aunque la página se recargue. Después redirige
+        (`303`) a la `urlRetorno` con que se inició el pago, donde la web o la app consultan el pedido.
+        Si Transbank no responde, el pago queda pendiente y el planificador lo concilia.
+        Con `TBK_TOKEN` (el vecino anuló, o vuelve desde la página de error de Webpay) no hay commit: el pago queda
+        rechazado y el vecino puede reintentar con una nueva `X-Idempotency-Key`.
+        Con solo `TBK_ORDEN_COMPRA` y `TBK_ID_SESION` se agotó el tiempo del formulario: el pago vence. Si Transbank
+        aprueba después, se aplica como pago tardío.
+      security: []
+      parameters:
+        - name: token_ws
+          in: query
+          required: false
+          description: Token de la transacción de Webpay (vuelta normal).
+          schema:
+            type: string
+        - name: TBK_TOKEN
+          in: query
+          required: false
+          description: Token cuando el vecino anula en el formulario o vuelve desde la página de error.
+          schema:
+            type: string
+        - name: TBK_ORDEN_COMPRA
+          in: query
+          required: false
+          description: Orden de compra (`buy_order`) de la transacción.
+          schema:
+            type: string
+        - name: TBK_ID_SESION
+          in: query
+          required: false
+          description: Identificador de sesión (`session_id`), que es el id del pago.
+          schema:
+            type: string
+        - name: TBK_ID_SESSION
+          in: query
+          required: false
+          description: Igual que `TBK_ID_SESION`; la documentación de Transbank usa ambas formas.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Con `urlRetorno` `salvabolsa://`, página con el enlace que abre la app (Chrome puede bloquear
+            un `303` a un esquema propio).
+          content:
+            text/html:
+              schema:
+                type: string
+        '303':
+          description: Redirige a la `urlRetorno` con que se inició el pago, si pertenece a uno de los orígenes de
+            `SALVABOLSA_WEB_ORIGINS`. Otras URL http o https reciben la página «Este pago ya terminó».
+        '400':
+          description: Parámetros que no corresponden a una vuelta de Webpay.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Token sin pago de Transbank.
+          content:
+            text/html:
+              schema:
+                type: string
+    post:
+      tags: [Reservas y Pagos]
+      operationId: volverDeWebpayPost
+      summary: Navegador — vuelta desde Webpay Plus por formulario
+      description: |
+        **RF-21.** Igual que `volverDeWebpay`, para las vueltas que Webpay envía como formulario `POST`
+        (en integración, por ejemplo, cuando el vecino anula). Cuerpo `application/x-www-form-urlencoded` de hasta
+        4 KB y 10 campos; los parámetros de la URL también se consideran.
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                token_ws:
+                  type: string
+                TBK_TOKEN:
+                  type: string
+                TBK_ORDEN_COMPRA:
+                  type: string
+                TBK_ID_SESION:
+                  type: string
+                TBK_ID_SESSION:
+                  type: string
+      responses:
+        '200':
+          description: Con `urlRetorno` `salvabolsa://`, página con el enlace que abre la app (Chrome puede bloquear
+            un `303` a un esquema propio).
+          content:
+            text/html:
+              schema:
+                type: string
+        '303':
+          description: Redirige a la `urlRetorno` con que se inició el pago, si pertenece a uno de los orígenes de
+            `SALVABOLSA_WEB_ORIGINS`. Otras URL http o https reciben la página «Este pago ya terminó».
+        '400':
+          description: Cuerpo o parámetros que no corresponden a una vuelta de Webpay.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Token sin pago de Transbank.
+          content:
+            text/html:
+              schema:
+                type: string
+
   /vecinos/me/pedidos:
     get:
       tags: [Reservas y Pagos]
