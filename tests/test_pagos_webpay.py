@@ -187,3 +187,22 @@ def test_retorno_post_invalido_400(cliente, cuerpo, tipo):
     res = volver_post(cliente, cuerpo, tipo)
     assert res.status_code == 400 and res.headers['content-type'].startswith('text/html')
     psycopg.connect.assert_not_called()
+
+
+APP = 'salvabolsa://app/vecino/carrito/p1/resultado'
+
+
+def test_pg_retorno_salvabolsa_html(pg, pagado, webpay_responde):
+    # Chrome puede bloquear un 303 a un esquema propio: se muestra un enlace que abre la app.
+    webpay_responde(webpay.Resultado('INICIADO'))
+    filas(pg, 'UPDATE salvabolsa.pagos SET url_retorno=%s RETURNING id', (APP,))
+    res = volver(pg['cliente'], token_ws=pagado['sesionPagoId'])
+    assert res.status_code == 200 and res.headers['content-type'].startswith('text/html')
+    assert f'<a href="{APP}">Volver a SalvaBolsa</a>' in res.text
+    assert f'<meta http-equiv="refresh" content="0;url={APP}">' in res.text
+
+
+def test_pg_ir_terminado_salvabolsa_html(pg, pagado):
+    filas(pg, "UPDATE salvabolsa.pagos SET estado='RECHAZADO',url_retorno=%s RETURNING id", (APP,))
+    res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
+    assert res.status_code == 200 and f'<a href="{APP}">Volver a SalvaBolsa</a>' in res.text

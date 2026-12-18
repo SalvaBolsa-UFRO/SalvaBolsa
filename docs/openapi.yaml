@@ -1768,6 +1768,13 @@ paths:
           schema:
             type: string
       responses:
+        '200':
+          description: Con `urlRetorno` `salvabolsa://`, página con el enlace que abre la app (Chrome puede bloquear
+            un `303` a un esquema propio).
+          content:
+            text/html:
+              schema:
+                type: string
         '303':
           description: Redirige a la `urlRetorno` con que se inició el pago.
         '400':
@@ -1801,6 +1808,13 @@ paths:
                 token_ws:
                   type: string
       responses:
+        '200':
+          description: Con `urlRetorno` `salvabolsa://`, página con el enlace que abre la app (Chrome puede bloquear
+            un `303` a un esquema propio).
+          content:
+            text/html:
+              schema:
+                type: string
         '303':
           description: Redirige a la `urlRetorno` con que se inició el pago.
         '400':

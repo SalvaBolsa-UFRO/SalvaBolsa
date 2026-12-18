@@ -23,14 +23,14 @@ ESTILO = ('body{font-family:system-ui,sans-serif;background:#fbf7ef;color:#1f3d2
           'background:#1f3d2b;color:#fbf7ef;font:inherit;font-weight:600;text-decoration:none}')
 
 
-def pagina(titulo, contenido, estado=200, politica=None, nonce=None):
+def pagina(titulo, contenido, estado=200, politica=None, nonce=None, cabeza=''):
     """Página mínima: sin recursos externos y sin guardarse en caché ni enviar Referer."""
     nonce = nonce or secrets.token_urlsafe(16)
     cabeceras = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                  'Content-Security-Policy': politica or f"default-src 'none'; style-src 'nonce-{nonce}'"}
     cuerpo = (f'<!doctype html><html lang="es"><head><meta charset="utf-8">'
               f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-              f'<title>{html.escape(titulo)} · SalvaBolsa</title><style nonce="{nonce}">{ESTILO}</style>'
+              f'<title>{html.escape(titulo)} · SalvaBolsa</title><style nonce="{nonce}">{ESTILO}</style>{cabeza}'
               f'</head><body><main>{contenido}</main></body></html>')
     return HTMLResponse(cuerpo, status_code=estado, headers=cabeceras)
 
@@ -40,6 +40,13 @@ def volver(url):
     if not url:
         return pagina('Pago terminado', '<h1>Este pago ya terminó</h1>'
                       '<p>Revisa el estado de tu pedido en Mis rescates.</p>')
+    if urlsplit(url).scheme == 'salvabolsa':
+        # Chrome puede bloquear un 303 a un esquema propio sin un toque del usuario: se ofrece el enlace.
+        destino = html.escape(url)
+        return pagina('Volver a SalvaBolsa', '<h1>Vuelve a SalvaBolsa</h1>'
+                      '<p>Ahí verás el resultado de tu pago.</p>'
+                      f'<a href="{destino}">Volver a SalvaBolsa</a>',
+                      cabeza=f'<meta http-equiv="refresh" content="0;url={destino}">')
     return RedirectResponse(url, status_code=303, headers={'Cache-Control': 'no-store'})
 
 
@@ -74,6 +81,8 @@ def ir_a_webpay(token: str):
 
 PARAMETROS_RETORNO = [{'name': 'token_ws', 'in': 'query', 'required': False, 'schema': {'type': 'string'}}]
 RESPUESTAS_RETORNO = {
+    200: {'description': 'Con urlRetorno salvabolsa://, página con el enlace que abre la app.',
+          'content': {'text/html': {'schema': {'type': 'string'}}}},
     303: {'description': 'Redirige a la urlRetorno con que se inició el pago.'},
     400: {'description': 'Parámetros que no corresponden a una vuelta de Webpay.',
           'content': {'text/html': {'schema': {'type': 'string'}}}},
