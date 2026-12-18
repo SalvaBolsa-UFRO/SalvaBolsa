@@ -204,7 +204,7 @@ def test_smtp(entorno_correo, monkeypatch, tls, caplog):
     sesion.login.assert_called_once_with("usuario", "secreto")
     mensaje = sesion.send_message.call_args.args[0]
     assert mensaje["To"] == DATOS["email"] and mensaje["From"] == "salva@example.com"
-    assert "vrf_prueba" in mensaje.get_content()
+    assert "vrf_prueba" in mensaje.get_body(preferencelist=("plain",)).get_content()
     assert not caplog.text
 
 
