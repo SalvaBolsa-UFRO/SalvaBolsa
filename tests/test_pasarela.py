@@ -83,3 +83,11 @@ def test_transbank_error_es_error_pasarela(monkeypatch, falla):
         monkeypatch.setattr(webpay, 'crear', lambda **kw: TOKEN)
     with pytest.raises(pasarela.ErrorPasarela):
         pasarela.crear_sesion(**argumentos())
+
+
+def test_transferir_simulado_con_transbank(monkeypatch):
+    # Webpay Plus no transfiere a cuentas de terceros: los retiros siguen en el simulador.
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'transbank')
+    args = dict(transferencia_id=uuid4(), idempotencia=uuid4(), monto=17000, cuenta={})
+    referencia = pasarela.transferir(**args)
+    assert referencia.startswith('tr_') and referencia == pasarela.transferir(**args)

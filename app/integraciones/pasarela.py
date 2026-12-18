@@ -52,6 +52,7 @@ def reembolsar(*, pago_id, idempotencia, monto):
 
 
 def transferir(*, transferencia_id, idempotencia, monto, cuenta):
-    if getenv('SALVABOLSA_PASARELA') != 'simulador':
+    # Webpay Plus no transfiere a cuentas de terceros: con Transbank, los retiros siguen simulados.
+    if getenv('SALVABOLSA_PASARELA') not in ('simulador', 'transbank'):
         raise ErrorPasarela('Pasarela no disponible.')
     return 'tr_' + sha256(str(idempotencia).encode('ascii')).hexdigest()
