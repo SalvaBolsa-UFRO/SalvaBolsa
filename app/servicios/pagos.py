@@ -94,10 +94,10 @@ def preparar(vecino, pedido_id, datos, clave):
             proveedor = pasarela.proveedor_pagos()
             externa = uuid5(NAMESPACE_URL, f'salvabolsa:pago:{vecino}:{clave}')
             pago = conn.execute("""INSERT INTO salvabolsa.pagos
-                (pedido_id,proveedor,idempotencia,monto_clp,vence_at,creado_at)
-                VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
+                (pedido_id,proveedor,idempotencia,monto_clp,vence_at,creado_at,url_retorno)
+                VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                 (pedido_id, proveedor, externa, pedido['total_clp'],
-                 pedido['vence_retencion_at'], instante)).fetchone()
+                 pedido['vence_retencion_at'], instante, datos.urlRetorno)).fetchone()
             auditar(conn, vecino, 'pagos', pago['id'], None, 'CREADO')
             operacion = conn.execute("""INSERT INTO salvabolsa.operaciones_pasarela
                 (tipo,pago_id,idempotencia,proveedor,reintentar_hasta,creada_at)

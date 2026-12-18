@@ -344,3 +344,9 @@ def test_pg_transbank_no_reutiliza_sesion_de_mas_de_5_minutos(pg, pedido, transb
     misma = segundo.json()['sesionPagoId'] == primero.json()['sesionPagoId']
     assert misma is reutiliza
     assert len(filas(pg, 'SELECT id FROM salvabolsa.pagos')) == (1 if reutiliza else 2)
+
+
+def test_pg_guarda_url_retorno(pg, pedido):
+    res = pagar(pg, pedido['pedidoId'])
+    assert res.status_code == 201, res.text
+    assert filas(pg, 'SELECT url_retorno FROM salvabolsa.pagos') == [{'url_retorno': CUERPO['urlRetorno']}]
