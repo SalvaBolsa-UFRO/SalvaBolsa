@@ -133,7 +133,8 @@ def pg(monkeypatch, firmar):
     try:
         with conectar_real(autocommit=True) as conn:
             for archivo in ('db/SalvaBolsa_PostgreSQL.sql', 'migrations/001_fechas_plantillas.sql',
-                            'migrations/002_idempotencia.sql', 'migrations/003_numero_pedido.sql'):
+                            'migrations/002_idempotencia.sql', 'migrations/003_numero_pedido.sql',
+                            'migrations/004_url_retorno_pago.sql'):
                 conn.execute(Path(archivo).read_text(encoding='utf-8-sig').replace('salvabolsa', esquema))
         def nuevo_vecino():
             with conectar() as conn:

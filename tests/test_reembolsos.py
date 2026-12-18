@@ -6,11 +6,12 @@ from uuid import uuid4
 
 import pytest
 
-from app.integraciones import pasarela
+from app.integraciones import pasarela, webpay
 from app.servicios import movimientos, reembolsos, reloj
 from test_carrito import AHORA, filas, pg
 from test_credenciales import claves
 from test_eventos_pago import escenario, enviar, comprobar_dinero
+from test_webpay import Doble, respuesta
 
 
 def test_simulador_determinista(monkeypatch):
@@ -192,3 +193,61 @@ def test_pg_movimientos_idempotentes_y_saldo(pg, pendiente):
         movimientos.registrar(conn, **(kwargs | dict(hecho='retiro-prueba', monto=30,
             origen='DISPONIBLE', destino='EN_TRANSFERENCIA')))
         assert movimientos.saldo_disponible(conn, pedido['comercio_id']) == 70
+
+
+TOKEN = 'ef' * 32
+
+
+@pytest.fixture
+def transbank(pg, pendiente, monkeypatch):
+    """El pago del reembolso pendiente es de Webpay; la configuración actual no importa."""
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'simulador')
+    filas(pg, """UPDATE salvabolsa.pagos SET proveedor='TRANSBANK',sesion_externa_id=%s
+        WHERE id=(SELECT pago_id FROM salvabolsa.reembolsos) RETURNING id""", (TOKEN,))
+    def responder(**respuestas):
+        transaccion = Doble(respuestas)
+        monkeypatch.setattr(webpay, 'transaccion', lambda: transaccion)
+        return transaccion
+    return responder
+
+
+def estados_reembolso(pg):
+    reembolso, = filas(pg, 'SELECT estado FROM salvabolsa.reembolsos')
+    operacion, = filas(pg, "SELECT estado,referencia_externa FROM salvabolsa.operaciones_pasarela WHERE tipo='REEMBOLSO'")
+    return reembolso['estado'], operacion['estado'], operacion['referencia_externa']
+
+
+def reembolsado(pg):
+    return filas(pg, "SELECT monto_clp FROM salvabolsa.movimientos_financieros WHERE destino='REEMBOLSADO'")
+
+
+def test_pg_transbank_reembolso_confirma_y_mueve_dinero(pg, transbank):
+    # Webpay responde la anulación en la misma llamada: no hay webhook que esperar.
+    reembolso, = filas(pg, 'SELECT pago_id,monto_clp FROM salvabolsa.reembolsos')
+    transaccion = transbank(status=respuesta(), refund={'type': 'REVERSED'})
+    assert reembolsos.enviar_pendientes(10) == 1
+    assert transaccion.llamadas == [('status', TOKEN), ('refund', TOKEN, reembolso['monto_clp'])]
+    assert estados_reembolso(pg) == ('CONFIRMADO', 'CONFIRMADA', f"tbk-reembolso:{reembolso['pago_id']}")
+    assert reembolsado(pg) == [{'monto_clp': reembolso['monto_clp']}]
+    assert reembolsos.enviar_pendientes(10) == 0 and len(transaccion.llamadas) == 2
+    comprobar_dinero(pg)
+
+
+def test_pg_transbank_reembolso_falla_reintenta(pg, transbank):
+    transbank(status=respuesta(), refund={'type': 'NULLIFIED', 'response_code': -1})
+    assert reembolsos.enviar_pendientes(10) == 1
+    assert estados_reembolso(pg)[:2] == ('REINTENTANDO', 'REINTENTANDO') and reembolsado(pg) == []
+
+
+def test_pg_transbank_reembolso_ya_anulado_confirma(pg, transbank):
+    # La respuesta de la anulación anterior se perdió: se confirma sin anular dos veces.
+    transaccion = transbank(status=respuesta('NULLIFIED'))
+    assert reembolsos.enviar_pendientes(10) == 1
+    assert transaccion.llamadas == [('status', TOKEN)]
+    assert estados_reembolso(pg)[:2] == ('CONFIRMADO', 'CONFIRMADA') and len(reembolsado(pg)) == 1
+    comprobar_dinero(pg)
+
+
+def test_pg_simulador_reembolso_sigue_esperando_evento(pg, pendiente):
+    assert reembolsos.enviar_pendientes(10) == 1
+    assert estados_reembolso(pg)[:2] == ('ENVIADO', 'ENVIADA') and reembolsado(pg) == []

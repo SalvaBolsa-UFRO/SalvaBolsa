@@ -62,7 +62,7 @@ Ejecutar en la terminal que iniciará la API las asignaciones PowerShell que imp
 
 ### Arranque
 
-Configura `SALVABOLSA_WEB_ORIGINS` con los orígenes que admite CORS, separados por comas. En desarrollo, `SALVABOLSA_GEOCODIFICACION=simulador` y `SALVABOLSA_PASARELA=simulador` seleccionan las integraciones simuladas.
+Configura `SALVABOLSA_WEB_ORIGINS` con los orígenes que admite CORS, separados por comas. En desarrollo, `SALVABOLSA_GEOCODIFICACION=simulador` y `SALVABOLSA_PASARELA=simulador` seleccionan las integraciones simuladas. Para pagar con Webpay Plus, ver [Webpay Plus](#webpay-plus).
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -70,11 +70,39 @@ Configura `SALVABOLSA_WEB_ORIGINS` con los orígenes que admite CORS, separados 
 
 La documentación interactiva de la API está en `/docs`.
 
+### Webpay Plus
+
+Con `SALVABOLSA_PASARELA=transbank`, los pagos y los reembolsos usan Webpay Plus de Transbank. Las transferencias a los comercios siguen simuladas, porque Webpay Plus no paga a cuentas de terceros.
+
+| Variable | Uso |
+| --- | --- |
+| `SALVABOLSA_PASARELA` | `transbank` usa Webpay Plus para pagos y reembolsos; `simulador`, la pasarela simulada. |
+| `SALVABOLSA_API_URL` | URL de la API sin `/api/v1`, por ejemplo `http://127.0.0.1:8000`. Webpay devuelve el navegador a `/api/v1/pagos/webpay/retorno`. |
+| `SALVABOLSA_TRANSBANK_AMBIENTE` | `integracion` (por defecto) o `produccion`. |
+| `SALVABOLSA_TRANSBANK_CODIGO` y `SALVABOLSA_TRANSBANK_API_KEY` | Código de comercio y llave secreta. En integración, si faltan las dos, se usan las credenciales públicas de prueba de Transbank. En producción son obligatorias. |
+
+Cómo funciona:
+
+- `iniciarPago` devuelve como `urlPago` una página de la API que envía el formulario a Webpay, porque Webpay exige un `POST` con `token_ws`. El token dura 5 minutos; después, un nuevo `iniciarPago` crea otra transacción.
+- Al terminar, Webpay devuelve el navegador a la API. La API confirma la transacción y redirige a la `urlRetorno` del último dispositivo que inició el pago, solo si pertenece a un origen de `SALVABOLSA_WEB_ORIGINS`. Si es `salvabolsa://`, muestra un enlace para volver a la app.
+- Si el vecino anula, el pago queda rechazado y puede reintentar. Si se agota el tiempo del formulario, el pago vence.
+- Webpay devuelve el navegador apenas termina el pago. Si el vecino lo cierra justo antes de volver, la transacción queda sin confirmar y Transbank la anula sin cobrar. El planificador la consulta 11 minutos después de creada y vence el pago. Si Transbank no responde, reintenta con una espera creciente, de 1 minuto a 6 horas.
+- El reembolso de un pago tardío o duplicado anula la transacción en Webpay y queda confirmado en la misma llamada.
+
+Para probar en integración, usar estas tarjetas en el formulario de Webpay, con CVV `123` y cualquier fecha de vencimiento. Cuando pida autenticarse, usar RUT `11.111.111-1` y clave `123`.
+
+| Tarjeta | Número | Resultado |
+| --- | --- | --- |
+| VISA crédito | `4051 8856 0044 6623` | Aprobada |
+| Mastercard crédito | `5186 0595 5959 0568` | Rechazada |
+
+En el teléfono, con la app apuntando a `http://127.0.0.1:8000`, ejecutar `adb reverse tcp:8000 tcp:8000`. Así el navegador del teléfono también abre la página de pago y la vuelta desde Webpay.
+
 En otra terminal con las mismas variables de conexión, claves e integraciones, inicia el planificador desde la raíz del repositorio:
 
     .\.venv\Scripts\python.exe -m app.jobs.planificador
 
-Cada diez segundos revisa retenciones, bolsas, liquidaciones, reembolsos y transferencias. Un bloqueo de sesión en PostgreSQL permite que una sola instancia ejecute estas tareas. Las llamadas HTTP manuales a los procesos internos requieren `X-Scheduler-Key` con el valor de `SALVABOLSA_SCHEDULER_KEY`.
+Cada diez segundos revisa retenciones, pagos de Webpay que no volvieron, bolsas, liquidaciones, reembolsos y transferencias. Un bloqueo de sesión en PostgreSQL permite que una sola instancia ejecute estas tareas. Las llamadas HTTP manuales a los procesos internos requieren `X-Scheduler-Key` con el valor de `SALVABOLSA_SCHEDULER_KEY`.
 
 ## Pruebas
 

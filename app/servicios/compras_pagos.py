@@ -97,7 +97,8 @@ def presentar_pedido(p, detalles, pagos, devoluciones):
                  creadoEn=p["creado_at"], actualizadoEn=p["actualizado_at"])
     if estado == "RESERVADA":
         datos["retencionExpiraEn"] = p["vence_retencion_at"]
-    if len(pagos) == 1 or any(pg["aplicado"] for pg in pagos):
+    if pagos:
+        # El pago aplicado o, si no hay, el último intento (los pagos vienen del más nuevo al más antiguo).
         pg = next((pg for pg in pagos if pg["aplicado"]), pagos[0])
         pago = dict(estado="PENDIENTE" if pg["estado"] == "CREADO" else pg["estado"],
                     pagoTardio=bool(pg["aprobado_at"] and pg["aprobado_at"] > p["vence_retencion_at"]))

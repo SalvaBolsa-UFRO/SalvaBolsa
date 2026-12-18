@@ -97,11 +97,11 @@ def desconocido():
     return ErrorAPI(404, 'RECURSO_NO_ENCONTRADO', 'Sesión, pedido o reembolso desconocido.')
 
 
-def bloquear(conn, datos):
+def bloquear(conn, datos, proveedor=pasarela.PROVEEDOR):
     referencia = conn.execute("""SELECT pa.id,pa.pedido_id,p.vecino_id FROM salvabolsa.pagos pa
         JOIN salvabolsa.pedidos p ON p.id=pa.pedido_id
         WHERE pa.proveedor=%s AND pa.sesion_externa_id=%s""",
-        (pasarela.PROVEEDOR, datos.sesionPagoId)).fetchone()
+        (proveedor, datos.sesionPagoId)).fetchone()
     if referencia is None:
         raise desconocido()
     conn.execute('SELECT id FROM salvabolsa.vecinos WHERE id=%s FOR UPDATE', (referencia['vecino_id'],))
@@ -245,11 +245,12 @@ def aprobar(conn, datos, pedido, pago, detalles, bolsas, instante):
     return efecto
 
 
-def procesar(datos):
+def procesar(datos, proveedor=pasarela.PROVEEDOR):
+    """El webhook firmado es del simulador; Webpay entrega sus resultados con proveedor TRANSBANK."""
     with psycopg.connect(row_factory=dict_row) as conn:
         # Solo una constante interna; el timeout aborta el evento para su reintento.
         conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
-        pedido, pago, detalles, bolsas, instante = bloquear(conn, datos)
+        pedido, pago, detalles, bolsas, instante = bloquear(conn, datos, proveedor)
         reembolso = None
         if datos.tipo.startswith('REEMBOLSO_'):
             operacion = conn.execute("""SELECT o.* FROM salvabolsa.operaciones_pasarela o
