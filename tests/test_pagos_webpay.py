@@ -439,3 +439,25 @@ def test_pg_conciliar_respeta_el_tope_por_ciclo(pg, pagado, otro_pagado, concili
     llamadas = conciliacion(webpay.Resultado('INICIADO'))
     assert pagos_webpay.conciliar() == 1 and len(llamadas) == 1
     assert pagos_webpay.conciliar() == 1 and len(llamadas) == 2
+
+
+ENLACE = '<a href="https://web.test/vecino/rescates">Ir a Mis rescates</a>'
+
+
+def test_paginas_de_error_enlazan_a_mis_rescates(cliente, monkeypatch):
+    # Sin un enlace, el vecino queda en una página de la API sin salida (en la web, sobre todo).
+    monkeypatch.setenv('SALVABOLSA_WEB_URL', 'https://web.test/')
+    assert ENLACE in ir(cliente, 'x' * 64).text  # 404
+    assert ENLACE in volver(cliente, otro='1').text  # 400
+    def fallar(parametros):
+        raise RuntimeError('privado')
+    monkeypatch.setattr(pagos_webpay, 'retorno', fallar)
+    res = volver(cliente, token_ws='ab' * 32)
+    assert res.status_code == 500 and ENLACE in res.text and 'privado' not in res.text
+
+
+def test_pg_pago_terminado_enlaza_a_mis_rescates(pg, pagado, monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_WEB_URL', 'https://web.test')
+    filas(pg, "UPDATE salvabolsa.pagos SET estado='RECHAZADO',url_retorno=NULL RETURNING id")
+    res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
+    assert 'Este pago ya terminó' in res.text and ENLACE in res.text

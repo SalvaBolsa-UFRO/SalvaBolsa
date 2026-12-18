@@ -1,6 +1,7 @@
 """Ida y vuelta del navegador con Webpay Plus. Sin sesión: el token de Transbank identifica el pago."""
 import html
 import logging
+from os import getenv
 import secrets
 from urllib.parse import parse_qsl, urlsplit
 
@@ -36,6 +37,12 @@ def pagina(titulo, contenido, estado=200, politica=None, nonce=None, cabeza=''):
     return HTMLResponse(cuerpo, status_code=estado, headers=cabeceras)
 
 
+def rescates():
+    """Enlace a Mis rescates en la web, para que el vecino no quede en una página de la API sin salida."""
+    web = html.escape(getenv('SALVABOLSA_WEB_URL', 'http://localhost:5173').rstrip('/'))
+    return f'<a href="{web}/vecino/rescates">Ir a Mis rescates</a>'
+
+
 def de_la_web(url):
     """La URL pertenece a uno de los orígenes de la web (SALVABOLSA_WEB_ORIGINS, los mismos de CORS)."""
     partes = urlsplit(url)
@@ -50,7 +57,7 @@ def volver(url):
     """
     if not url or (urlsplit(url).scheme != 'salvabolsa' and not de_la_web(url)):
         return pagina('Pago terminado', '<h1>Este pago ya terminó</h1>'
-                      '<p>Revisa el estado de tu pedido en Mis rescates.</p>')
+                      '<p>Revisa el estado de tu pedido en Mis rescates.</p>' + rescates())
     if urlsplit(url).scheme == 'salvabolsa':
         # Chrome puede bloquear un 303 a un esquema propio sin un toque del usuario: se ofrece el enlace.
         destino = html.escape(url)
@@ -63,7 +70,7 @@ def volver(url):
 
 def no_encontrado():
     return pagina('Pago no encontrado', '<h1>No encontramos este pago</h1>'
-                  '<p>Revisa el estado de tu pedido en Mis rescates.</p>', 404)
+                  '<p>Revisa el estado de tu pedido en Mis rescates.</p>' + rescates(), 404)
 
 
 @router.get('/{token}/ir', operation_id='irAWebpay', response_class=HTMLResponse,
@@ -105,7 +112,7 @@ RESPUESTAS_RETORNO = {
 
 def vuelta_invalida():
     return pagina('Vuelta inválida', '<h1>No pudimos identificar el pago</h1>'
-                  '<p>Revisa el estado de tu pedido en Mis rescates.</p>', 400)
+                  '<p>Revisa el estado de tu pedido en Mis rescates.</p>' + rescates(), 400)
 
 
 async def responder_retorno(parametros):
@@ -118,7 +125,7 @@ async def responder_retorno(parametros):
     except Exception:
         logger.error('Webpay: falló la vuelta del vecino.')
         return pagina('Pago en revisión', '<h1>Estamos revisando tu pago</h1>'
-                      '<p>Revisa el estado de tu pedido en Mis rescates en unos minutos.</p>', 500)
+                      '<p>Revisa el estado de tu pedido en Mis rescates en unos minutos.</p>' + rescates(), 500)
     try:
         # Igual que el webhook: un pago tardío puede dejar un reembolso listo para enviar.
         await run_in_threadpool(reembolsos.enviar_pendientes, 1)
