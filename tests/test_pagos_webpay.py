@@ -8,11 +8,12 @@ from fastapi.testclient import TestClient
 
 from app.integraciones import webpay
 from app.main import app
-from app.servicios import eventos_pago, reloj
+from app.servicios import eventos_pago, pagos_webpay, reloj
 from test_carrito import filas, pg  # noqa: F401
 from test_credenciales import claves  # noqa: F401
 from test_eventos_pago import SECRETO, enviar
 from test_pagos import pagar, pedido, transbank  # noqa: F401
+from test_webpay import Doble, respuesta
 
 FORMULARIO = 'https://webpay3gint.transbank.cl/webpayserver/initTransaction'
 
@@ -206,3 +207,37 @@ def test_pg_ir_terminado_salvabolsa_html(pg, pagado):
     filas(pg, "UPDATE salvabolsa.pagos SET estado='RECHAZADO',url_retorno=%s RETURNING id", (APP,))
     res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
     assert res.status_code == 200 and f'<a href="{APP}">Volver a SalvaBolsa</a>' in res.text
+
+
+def movimientos(pg):
+    return filas(pg, 'SELECT origen,destino,monto_clp FROM salvabolsa.movimientos_financieros')
+
+
+def test_pg_retorno_dos_veces_un_solo_efecto(pg, pagado, claves, monkeypatch):  # noqa: F811
+    # Recargar la página de vuelta no confirma dos veces: el segundo commit ni siquiera se intenta.
+    filas(pg, 'UPDATE salvabolsa.pagos SET url_retorno=%s RETURNING id', (RESULTADO,))
+    transaccion = Doble(dict(commit=[respuesta(amount=pagado['monto'])]))
+    monkeypatch.setattr(webpay, 'transaccion', lambda: transaccion)
+    for _ in range(2):
+        assert volver(pg['cliente'], token_ws=pagado['sesionPagoId']).status_code == 303
+    assert transaccion.llamadas == [('commit', pagado['sesionPagoId'])]
+    assert movimientos(pg) == [{'origen': 'EXTERNO', 'destino': 'EN_CUSTODIA', 'monto_clp': pagado['monto']}]
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.credenciales_retiro')) == 1
+
+
+def test_pg_dos_vueltas_simultaneas_un_solo_efecto(pg, pagado, claves):  # noqa: F811
+    # Dos vueltas que leyeron el pago pendiente: el mismo event_id hace que la segunda se ignore.
+    pago = pagos_webpay.pago_por_token(pagado['sesionPagoId'])
+    aprobado = webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED')
+    primera = pagos_webpay.aplicar(pago, aprobado, 'tbk:' + pagado['sesionPagoId'])
+    segunda = pagos_webpay.aplicar(pago, aprobado, 'tbk:' + pagado['sesionPagoId'])
+    assert (primera['resultado'], segunda['resultado']) == ('PROCESADO', 'DUPLICADO_IGNORADO')
+    assert len(movimientos(pg)) == 1
+
+
+def test_pg_retorno_monto_distinto_no_cambia_pago(pg, pagado, webpay_responde):
+    webpay_responde(webpay.Resultado('APROBADO', pagado['monto'] + 1, 'P-orden-1', 'status=AUTHORIZED'))
+    res = volver(pg['cliente'], token_ws=pagado['sesionPagoId'])
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
+    assert movimientos(pg) == [] and filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela') == []
