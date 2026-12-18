@@ -1,4 +1,5 @@
 """Webpay Plus de Transbank: el único módulo que usa el SDK oficial."""
+import re
 from os import getenv
 from urllib.parse import urlsplit
 
@@ -53,3 +54,11 @@ def url_retorno():
 
 def url_formulario():
     return URL_FORMULARIO[ambiente()]
+
+
+def orden_compra(numero_pedido, pago_id):
+    """buy_order de Transbank: máximo 26 caracteres y único por transacción."""
+    orden = f'{numero_pedido}-{pago_id.hex[:8]}'
+    if len(orden) <= 26 and re.fullmatch(r'[A-Za-z0-9-]+', orden):
+        return orden
+    return pago_id.hex[:26]

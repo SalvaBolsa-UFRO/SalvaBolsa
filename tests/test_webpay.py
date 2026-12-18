@@ -1,3 +1,6 @@
+import re
+from uuid import UUID, uuid4
+
 import pytest
 from transbank.common.integration_type import IntegrationType
 
@@ -71,3 +74,17 @@ def test_urls_de_retorno_y_formulario(monkeypatch):
     assert webpay.url_formulario() == 'https://webpay3gint.transbank.cl/webpayserver/initTransaction'
     monkeypatch.setenv('SALVABOLSA_TRANSBANK_AMBIENTE', 'produccion')
     assert webpay.url_formulario() == 'https://webpay3g.transbank.cl/webpayserver/initTransaction'
+
+
+def test_orden_compra_corta_y_larga():
+    pago = UUID('ab12cd34' + '0' * 24)
+    assert webpay.orden_compra('P-20261217-0001', pago) == 'P-20261217-0001-ab12cd34'
+    largo = webpay.orden_compra('P-20261217-' + '9' * 19, pago)
+    assert largo == pago.hex[:26] and len(largo) == 26
+
+
+def test_orden_compra_solo_caracteres_permitidos():
+    orden = webpay.orden_compra('P-20261217-0001', uuid4())
+    assert len(orden) <= 26 and re.fullmatch(r'[A-Za-z0-9-]+', orden)
+    pago = uuid4()
+    assert webpay.orden_compra('Pedido ñ', pago) == pago.hex[:26]
