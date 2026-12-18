@@ -8,3 +8,4 @@ openapi-spec-validator
 PyJWT[crypto]
 email-validator
 argon2-cffi
+transbank-sdk==6.1.0
