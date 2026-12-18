@@ -165,13 +165,13 @@ paths:
     post:
       tags: [Auth]
       operationId: registrarComercio
-      summary: Registrar y habilitar cuenta de comercio
+      summary: Registrar cuenta de comercio y solicitar verificación del correo
       description: |
         **RF-02.** Alta automática (sin intervención manual) de un comercio formal de la zona piloto.
         Validaciones sintéticas: RUT comercial con dígito verificador módulo 11 y único por cuenta; credencial
         comercial habilitante (p. ej. patente) según reglas configurables (RNF-29); dirección geolocalizada
         dentro de Temuco o Padre Las Casas; horario habitual que termina a más tardar a la hora de cierre.
-        Si todo es válido, la cuenta queda `ACTIVA` y se envía correo de bienvenida.
+        La cuenta queda `PENDIENTE_VERIFICACION` hasta que el responsable confirme el correo.
       security: []
       requestBody:
         required: true
@@ -181,7 +181,7 @@ paths:
               $ref: '#/components/schemas/RegistroComercioRequest'
       responses:
         '201':
-          description: Comercio habilitado en estado ACTIVA con local geolocalizado.
+          description: Comercio registrado con local geolocalizado y verificación de correo pendiente.
           content:
             application/json:
               schema:
@@ -3453,7 +3453,8 @@ components:
           enum: [COMERCIANTE]
           example: COMERCIANTE
         estado:
-          $ref: '#/components/schemas/EstadoCuenta'
+          type: string
+          enum: [PENDIENTE_VERIFICACION]
         nombreComercial:
           type: string
           example: Panadería Los Aromos

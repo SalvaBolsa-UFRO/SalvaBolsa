@@ -1,4 +1,3 @@
-from dataclasses import dataclass, field
 from datetime import time
 import re
 
@@ -6,7 +5,7 @@ import psycopg
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
-from app.integraciones import correo, geocodificacion
+from app.integraciones import geocodificacion
 from app.nucleo.errores import ErrorAPI
 from . import auditoria, correo_cuenta, geo, registro, reloj, rut
 from .claves import hash_clave
@@ -19,15 +18,6 @@ def _error(codigo, campo, motivo, valor, status=422):
 
 def _interno():
     return ErrorAPI(500, "ERROR_INTERNO", "No se pudo completar la solicitud.")
-
-
-@dataclass(frozen=True)
-class Bienvenida:
-    email: str = field(repr=False)
-
-    def enviar(self):
-        correo.enviar(self.email, "Bienvenido a Salva Bolsa",
-                      "Tu cuenta de comercio está activa. Ya puedes publicar bolsas.")
 
 
 def _validar(datos):
@@ -101,7 +91,7 @@ def registrar(datos):
             with conn.transaction():
                 usuario = conn.execute("""INSERT INTO salvabolsa.usuarios
                     (email,nombre,telefono,password_hash,rol,estado)
-                    VALUES (%s,%s,%s,%s,'COMERCIO','ACTIVA') RETURNING id,creado_at""",
+                    VALUES (%s,%s,%s,%s,'COMERCIO','PENDIENTE') RETURNING id,creado_at""",
                     (responsable.email, responsable.nombre, responsable.telefono, password_hash)).fetchone()
                 uid = usuario["id"]
                 comercio = conn.execute("""INSERT INTO salvabolsa.comercios
@@ -120,10 +110,12 @@ def registrar(datos):
                     conn.execute("""INSERT INTO salvabolsa.consentimientos
                         (usuario_id,tipo,version_documento) VALUES (%s,%s,%s)""",
                         (uid, tipo, registro.VERSION_DOCUMENTO))
+                envio = correo_cuenta.emitir_token(conn, uid, "VERIFICAR_EMAIL",
+                                                   correo_cuenta.VIGENCIA_VERIFICACION)
                 auditoria.registrar(conn, actor_tipo="SISTEMA", accion="CUENTA_CREADA",
-                                    entidad="usuarios", entidad_id=uid, despues={"estado": "ACTIVA"})
+                                    entidad="usuarios", entidad_id=uid, despues={"estado": "PENDIENTE"})
                 respuesta = {"usuarioId": uid, "comercioId": comercio["id"], "rol": "COMERCIANTE",
-                             "estado": "ACTIVA", "nombreComercial": local.nombreComercial,
+                             "estado": "PENDIENTE_VERIFICACION", "nombreComercial": local.nombreComercial,
                              "comuna": local.comuna, "ubicacion": {"lat": ubicacion.lat, "lng": ubicacion.lng},
                              "creadoEn": usuario["creado_at"].astimezone(reloj.SANTIAGO)}
         except UniqueViolation as error:
@@ -135,5 +127,5 @@ def registrar(datos):
                 raise _rut_repetido(rut_normalizado) from None
             raise _error("EMAIL_YA_REGISTRADO", "responsable.email",
                          "Ya existe una cuenta con este correo", responsable.email, 409) from None
-    correo_cuenta.enviar_seguro(Bienvenida(responsable.email))
+    correo_cuenta.enviar_seguro(envio)
     return respuesta

@@ -123,7 +123,7 @@ class ComercioRegistrado(BaseModel):
     usuarioId: UUID
     comercioId: UUID
     rol: Literal["COMERCIANTE"]
-    estado: Literal["ACTIVA"]
+    estado: Literal["PENDIENTE_VERIFICACION"]
     nombreComercial: str
     comuna: Literal["TEMUCO", "PADRE_LAS_CASAS"]
     ubicacion: UbicacionRegistrada

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 import psycopg
@@ -66,6 +67,8 @@ def simulada(monkeypatch):
             resultado.fetchone.return_value = estado["rut"]
         elif "INSERT INTO salvabolsa.usuarios" in query:
             resultado.fetchone.return_value = {"id": uuid4(), "creado_at": AHORA}
+        elif "SELECT email FROM salvabolsa.usuarios" in query:
+            resultado.fetchone.return_value = {"email": DATOS["responsable"]["email"]}
         elif "INSERT INTO salvabolsa.comercios" in query:
             resultado.fetchone.return_value = {"id": uuid4()}
         return resultado
@@ -189,14 +192,14 @@ def test_feliz_cierre_igual_correo_fallido_y_auditoria(simulada, monkeypatch, ca
     monkeypatch.setattr(correo, "enviar", enviar)
     respuesta = post()
     assert respuesta.status_code == 201
-    assert respuesta.json()["estado"] == "ACTIVA"
+    assert respuesta.json()["estado"] == "PENDIENTE_VERIFICACION"
     assert respuesta.json()["rol"] == "COMERCIANTE"
     llamadas = conn.execute.call_args_list
     comercio = next(c for c in llamadas if "INSERT INTO salvabolsa.comercios" in c.args[0])
     assert comercio.args[1][1] == "10000013-K"
     assert comercio.args[1][-1] == comercio.args[1][-3]
     auditoria = next(c for c in llamadas if "INSERT INTO salvabolsa.auditoria" in c.args[0])
-    assert auditoria.args[1][6].obj == {"estado": "ACTIVA"}
+    assert auditoria.args[1][6].obj == {"estado": "PENDIENTE"}
     assert DATOS["responsable"]["password"] not in str(llamadas) + caplog.text + respuesta.text
 
 
@@ -225,7 +228,7 @@ def test_conflictos_unique(simulada, constraint, rut_existente, codigo):
     correo.enviar.assert_not_called()
 
 
-@pytest.mark.parametrize("tabla", ["usuarios", "comercios", "preferencias_canal", "consentimientos", "auditoria"])
+@pytest.mark.parametrize("tabla", ["usuarios", "comercios", "preferencias_canal", "consentimientos", "tokens_cuenta", "auditoria"])
 def test_error_sale_de_transaccion_sin_correo(simulada, tabla):
     conn = simulada[1]
     anterior = conn.execute.side_effect
@@ -301,15 +304,28 @@ def test_postgres_feliz_login_y_publicacion(postgres, monkeypatch, caplog):
     assert alta.status_code == 201, alta.text
     with conectar() as conn:
         cuenta = conn.execute("SELECT * FROM salvabolsa.usuarios").fetchone()
-        assert cuenta["rol"] == "COMERCIO" and cuenta["estado"] == "ACTIVA"
+        assert cuenta["rol"] == "COMERCIO" and cuenta["estado"] == "PENDIENTE"
         assert cuenta["email"] == "local@example.com"
         assert cuenta["password_hash"].startswith("$argon2id$")
         assert conn.execute("SELECT rut FROM salvabolsa.comercios").fetchone()["rut"] == "10000013-K"
         assert {r["canal"] for r in conn.execute("SELECT canal FROM salvabolsa.preferencias_canal WHERE habilitado")} == {"EMAIL", "PUSH"}
         assert {r["tipo"] for r in conn.execute("SELECT tipo FROM salvabolsa.consentimientos")} == {"TERMINOS", "PRIVACIDAD"}
-        assert conn.execute("SELECT despues FROM salvabolsa.auditoria").fetchone()["despues"] == {"estado": "ACTIVA"}
+        assert conn.execute("SELECT despues FROM salvabolsa.auditoria").fetchone()["despues"] == {"estado": "PENDIENTE"}
     cliente = TestClient(app)
-    login = cliente.post("/api/v1/auth/login", json={k: DATOS["responsable"][k] for k in ("email", "password")})
+    acceso = {k: DATOS["responsable"][k] for k in ("email", "password")}
+    assert cliente.post("/api/v1/auth/login", json=acceso).status_code == 401
+    reenvio = MagicMock()
+    monkeypatch.setattr(correo, "enviar", reenvio)
+    assert cliente.post("/api/v1/auth/verificacion-email/reenviar", json={"email": acceso["email"]}).status_code == 202
+    destinatario, _, mensaje = reenvio.call_args.args
+    assert destinatario == acceso["email"]
+    token = parse_qs(urlparse(mensaje.splitlines()[-1]).query)["token"][0]
+    confirmar = "/api/v1/auth/verificacion-email/confirmar"
+    verificada = cliente.post(confirmar, json={"token": token})
+    assert verificada.json()["estado"] == "ACTIVA"
+    assert verificada.json()["rol"] == "COMERCIANTE"
+    assert cliente.post(confirmar, json={"token": token}).status_code == 409
+    login = cliente.post("/api/v1/auth/login", json=acceso)
     assert login.status_code == 200, login.text
     headers = {"Authorization": "Bearer " + login.json()["accessToken"]}
     assert post(headers=headers).status_code == 403
@@ -348,14 +364,14 @@ def test_postgres_duplicados_simultaneos(postgres, cambio, codigo):
     assert correo.enviar.call_count == 1
 
 
-@pytest.mark.parametrize("paso", range(1, 8))
+@pytest.mark.parametrize("paso", range(1, 9))
 def test_postgres_fallo_en_cada_escritura_revierte_todo(postgres, paso):
     conectar, estado = postgres
     estado["fallar_en"] = paso
     with pytest.raises(RuntimeError, match="fallo de escritura"):
         post()
     with conectar() as conn:
-        for tabla in ("usuarios", "comercios", "preferencias_canal", "consentimientos", "auditoria"):
+        for tabla in ("usuarios", "comercios", "preferencias_canal", "consentimientos", "tokens_cuenta", "auditoria"):
             assert conn.execute(f"SELECT count(*) AS n FROM salvabolsa.{tabla}").fetchone()["n"] == 0
     correo.enviar.assert_not_called()
 
