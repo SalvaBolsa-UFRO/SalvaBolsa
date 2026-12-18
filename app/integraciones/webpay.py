@@ -1,6 +1,8 @@
 """Webpay Plus de Transbank: el único módulo que usa el SDK oficial."""
 import re
+from dataclasses import dataclass
 from os import getenv
+from typing import Literal
 from urllib.parse import urlsplit
 
 from requests import RequestException
@@ -22,6 +24,15 @@ URL_FORMULARIO = {'integracion': 'https://webpay3gint.transbank.cl/webpayserver/
 
 class ErrorWebpay(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Resultado:
+    estado: Literal['APROBADO', 'RECHAZADO', 'INICIADO', 'SIN_RESPUESTA']
+    monto: int | None = None
+    orden_compra: str | None = None
+    # Solo estado y código de Transbank: nunca datos de la tarjeta.
+    detalle: str | None = None
 
 
 def ambiente():
@@ -78,3 +89,42 @@ def crear(*, pago_id, numero_pedido, monto):
     if not isinstance(token, str) or not TOKEN.fullmatch(token):
         raise ErrorWebpay('Webpay respondió un token inválido.')
     return token
+
+
+def _monto(valor):
+    if type(valor) in (int, float) and valor == int(valor):
+        return int(valor)
+    return None
+
+
+def _resultado(respuesta):
+    """Aprobado solo si response_code es exactamente 0 y status es AUTHORIZED."""
+    if not isinstance(respuesta, dict):
+        return Resultado('SIN_RESPUESTA')
+    estado, codigo = respuesta.get('status'), respuesta.get('response_code')
+    detalle = f'status={estado} response_code={codigo}'[:120]
+    orden = respuesta.get('buy_order')
+    if estado == 'INITIALIZED':
+        return Resultado('INICIADO', detalle=detalle)
+    monto = _monto(respuesta.get('amount'))
+    if monto is None:
+        return Resultado('SIN_RESPUESTA', detalle=detalle)
+    aprobado = type(codigo) is int and codigo == 0 and estado == 'AUTHORIZED'
+    return Resultado('APROBADO' if aprobado else 'RECHAZADO', monto, orden, detalle)
+
+
+def consultar(token):
+    try:
+        return _resultado(transaccion().status(token))
+    except (TransbankError, RequestException):
+        return Resultado('SIN_RESPUESTA')
+
+
+def confirmar(token):
+    """Commit; si Transbank lo rechaza (ya confirmada o sin pagar), manda el estado."""
+    try:
+        return _resultado(transaccion().commit(token))
+    except TransbankError:
+        return consultar(token)
+    except RequestException:
+        return Resultado('SIN_RESPUESTA')

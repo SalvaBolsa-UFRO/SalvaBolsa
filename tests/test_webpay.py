@@ -4,7 +4,9 @@ from uuid import UUID, uuid4
 import pytest
 import requests
 from transbank.common.integration_type import IntegrationType
+from transbank.error.transaction_commit_error import TransactionCommitError
 from transbank.error.transaction_create_error import TransactionCreateError
+from transbank.error.transaction_status_error import TransactionStatusError
 
 from app.integraciones import webpay
 
@@ -146,3 +148,68 @@ def test_crear_error_y_red_son_error_webpay(doble, respuesta):
     with pytest.raises(webpay.ErrorWebpay) as exc:
         webpay.crear(pago_id=PAGO, numero_pedido='P-20261217-0001', monto=2990)
     assert 'detalle privado' not in str(exc.value)
+
+
+def respuesta(status='AUTHORIZED', response_code=0, amount=2990, buy_order='P-20261217-0001-ab12cd34'):
+    datos = dict(status=status, amount=amount, buy_order=buy_order, session_id=str(PAGO),
+                 card_detail={'card_number': '6623'}, authorization_code='1213')
+    if response_code is not None:
+        datos['response_code'] = response_code
+    return datos
+
+
+def test_confirmar_aprobado(doble):
+    transaccion = doble(commit=respuesta())
+    resultado = webpay.confirmar(TOKEN)
+    assert (resultado.estado, resultado.monto, resultado.orden_compra) == (
+        'APROBADO', 2990, 'P-20261217-0001-ab12cd34')
+    assert '6623' not in resultado.detalle
+    assert transaccion.llamadas == [('commit', TOKEN)]
+
+
+@pytest.mark.parametrize('status,codigo', [('FAILED', -1), ('AUTHORIZED', -1), ('AUTHORIZED', False),
+                                           ('REVERSED', 0)])
+def test_confirmar_rechazado_response_code_distinto_de_0(doble, status, codigo):
+    doble(commit=respuesta(status, codigo))
+    resultado = webpay.confirmar(TOKEN)
+    assert resultado.estado == 'RECHAZADO'
+    assert resultado.detalle == f'status={status} response_code={codigo}'
+
+
+def test_confirmar_422_consulta_estado(doble):
+    transaccion = doble(commit=TransactionCommitError('ya confirmada', 422), status=respuesta())
+    assert webpay.confirmar(TOKEN).estado == 'APROBADO'
+    assert transaccion.llamadas == [('commit', TOKEN), ('status', TOKEN)]
+
+
+def test_confirmar_sin_pagar_queda_iniciado(doble):
+    # Comprobado contra integración: el commit responde 422 y el estado no trae response_code.
+    doble(commit=TransactionCommitError("Invalid status '0'", 422),
+          status=respuesta('INITIALIZED', None))
+    assert webpay.confirmar(TOKEN).estado == 'INICIADO'
+
+
+@pytest.mark.parametrize('error', [requests.ConnectionError(), requests.Timeout()])
+def test_confirmar_sin_red_sin_respuesta(doble, error):
+    transaccion = doble(commit=error)
+    assert webpay.confirmar(TOKEN).estado == 'SIN_RESPUESTA'
+    assert transaccion.llamadas == [('commit', TOKEN)]
+
+
+@pytest.mark.parametrize('error', [TransactionStatusError('x', 500), requests.ConnectionError()])
+def test_consultar_error_sin_respuesta(doble, error):
+    doble(status=error)
+    assert webpay.consultar(TOKEN).estado == 'SIN_RESPUESTA'
+
+
+@pytest.mark.parametrize('datos', [None, 'texto', respuesta(amount=None), respuesta(amount=2990.5),
+                                   respuesta(amount=True)])
+def test_aprobado_sin_monto_valido_sin_respuesta(doble, datos):
+    doble(status=datos)
+    assert webpay.consultar(TOKEN).estado == 'SIN_RESPUESTA'
+
+
+def test_monto_decimal_entero_se_acepta(doble):
+    doble(status=respuesta(amount=2990.0))
+    resultado = webpay.consultar(TOKEN)
+    assert (resultado.estado, resultado.monto, type(resultado.monto)) == ('APROBADO', 2990, int)
