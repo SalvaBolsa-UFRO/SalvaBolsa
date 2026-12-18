@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import psycopg
@@ -6,7 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.servicios import eventos_pago, reloj
 from test_carrito import filas, pg  # noqa: F401
+from test_credenciales import claves  # noqa: F401
+from test_eventos_pago import SECRETO, enviar
 from test_pagos import pagar, pedido, transbank  # noqa: F401
 
 FORMULARIO = 'https://webpay3gint.transbank.cl/webpayserver/initTransaction'
@@ -66,3 +70,24 @@ def test_pg_ir_pago_terminado_sin_url_retorno(pg, pagado):
     filas(pg, "UPDATE salvabolsa.pagos SET estado='RECHAZADO',url_retorno=NULL RETURNING id")
     res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
     assert res.status_code == 200 and 'Mis rescates' in res.text and 'token_ws' not in res.text
+
+
+def evento_aprobado(pagado, **cambios):
+    return eventos_pago.WebhookEventoPago(**(dict(
+        eventId='tbk:' + pagado['sesionPagoId'], tipo='PAGO_APROBADO',
+        ocurridoEn=datetime.now(reloj.SANTIAGO), sesionPagoId=pagado['sesionPagoId'],
+        numeroPedido=pagado['numeroPedido'], monto=pagado['monto'], moneda='CLP') | cambios))
+
+
+def test_pg_procesa_evento_de_transbank(pg, pagado, claves):  # noqa: F811
+    respuesta = eventos_pago.procesar(evento_aprobado(pagado), proveedor='TRANSBANK')
+    assert (respuesta['resultado'], respuesta['efecto']) == ('PROCESADO', 'PEDIDO_CONFIRMADO')
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'APROBADO'}]
+
+
+def test_pg_webhook_simulador_no_toca_pago_transbank(pg, pagado, monkeypatch):
+    # El webhook firmado es del simulador: no puede aprobar un pago de Transbank.
+    monkeypatch.setenv('SALVABOLSA_PASARELA_SECRETO', SECRETO)
+    res = enviar(pg['cliente'], evento_aprobado(pagado).model_dump(mode='json'))
+    assert res.status_code == 404
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
