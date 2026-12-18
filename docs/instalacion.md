@@ -74,7 +74,7 @@ En otra terminal con las mismas variables de conexión, claves e integraciones, 
 
     .\.venv\Scripts\python.exe -m app.jobs.planificador
 
-Cada diez segundos revisa retenciones, bolsas, liquidaciones, reembolsos y transferencias. Un bloqueo de sesión en PostgreSQL permite que una sola instancia ejecute estas tareas. Las llamadas HTTP manuales a los procesos internos requieren `X-Scheduler-Key` con el valor de `SALVABOLSA_SCHEDULER_KEY`.
+Cada diez segundos revisa retenciones, pagos de Webpay que no volvieron, bolsas, liquidaciones, reembolsos y transferencias. Un bloqueo de sesión en PostgreSQL permite que una sola instancia ejecute estas tareas. Las llamadas HTTP manuales a los procesos internos requieren `X-Scheduler-Key` con el valor de `SALVABOLSA_SCHEDULER_KEY`.
 
 ## Pruebas
 

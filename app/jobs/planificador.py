@@ -7,12 +7,12 @@ import time
 import psycopg
 from psycopg.rows import dict_row
 
-from app.servicios import liquidacion, reembolsos, retiros_fondos, vencimientos
+from app.servicios import liquidacion, pagos_webpay, reembolsos, retiros_fondos, vencimientos
 
 logger = logging.getLogger(__name__)
 INTERVALO = 10
 BLOQUEO = 1396852051
-TAREAS = [vencimientos.liberar_retenciones, vencimientos.expirar_bolsas,
+TAREAS = [vencimientos.liberar_retenciones, pagos_webpay.conciliar, vencimientos.expirar_bolsas,
           liquidacion.liquidar_no_retiro, reembolsos.enviar_pendientes, retiros_fondos.enviar_pendientes]
 
 
