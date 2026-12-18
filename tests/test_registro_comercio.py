@@ -86,7 +86,7 @@ def simulada(monkeypatch):
     ("local.extra", 1), ("local.horarioHabitualRetiro.extra", 1),
     ("responsable.nombre", "x" * 81), ("responsable.email", "malo"),
     ("responsable.telefono", "+569123"), ("responsable.password", 123),
-    ("rutComercial", "10.000.013-K"), ("rutComercial", "malo"),
+    ("rutComercial", "10.000.013-K"), ("rutComercial", "malo"), ("rutComercial", "111111-1"),
     ("credencialHabilitante.tipo", "OTRA"), ("credencialHabilitante.numero", 1234),
     ("local.nombreComercial", "x" * 81), ("local.direccion", "x" * 161),
     ("local.comuna", 4), ("local.telefonoContacto", "123"),
@@ -114,6 +114,8 @@ def test_obligatorios(ruta, sin_base):
     ({"aceptaTerminos": False, "responsable.password": "x", "rutComercial": "10000013-1"}, "TERMINOS_NO_ACEPTADOS"),
     *[({"responsable.password": clave, "rutComercial": "10000013-1"}, "PASSWORD_NO_CUMPLE")
       for clave in ("Ab12345", "A1" * 37, "abcdefgh", "12345678", "ñ1234567")],
+    ({"rutComercial": "11111111-1"}, "RUT_INVALIDO"),
+    ({"rutComercial": "00000000-0"}, "RUT_INVALIDO"),
     ({"rutComercial": "10000013-1", "credencialHabilitante.numero": "x"}, "RUT_INVALIDO"),
 ])
 def test_reglas_sin_conexion(cambios, codigo, sin_base, caplog):

@@ -30,6 +30,9 @@ def _validar(datos):
     except ValueError:
         raise _error("RUT_INVALIDO", "rutComercial",
                      "Dígito verificador no coincide (módulo 11)", datos.rutComercial) from None
+    numero = rut_normalizado.split("-")[0]
+    if len(numero) < 7 or len(set(numero)) == 1:
+        raise _error("RUT_INVALIDO", "rutComercial", "Revisa el número del RUT del comercio", datos.rutComercial)
     # Lectura sin transacción abierta durante la llamada al proveedor externo.
     with psycopg.connect(row_factory=dict_row, autocommit=True) as conn:
         politica = conn.execute("""SELECT regla_credencial_comercial
