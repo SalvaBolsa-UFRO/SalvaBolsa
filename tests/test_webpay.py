@@ -2,12 +2,45 @@ import re
 from uuid import UUID, uuid4
 
 import pytest
+import requests
 from transbank.common.integration_type import IntegrationType
+from transbank.error.transaction_create_error import TransactionCreateError
 
 from app.integraciones import webpay
 
 CODIGO_PRUEBA = '597055555532'
 CLAVE_PRUEBA = '579B532A7440BB0C9079DED94D31EA1615BACEB56610332264630D42D0A36B1C'
+TOKEN = '0a' * 32
+PAGO = UUID('ab12cd34' + '0' * 24)
+
+
+class Doble:
+    """Transaction del SDK sin red: cada método responde o lanza lo configurado."""
+
+    def __init__(self, respuestas):
+        self.respuestas = respuestas
+        self.llamadas = []
+
+    def _responder(self, metodo, *args):
+        self.llamadas.append((metodo, *args))
+        respuesta = self.respuestas[metodo]
+        if isinstance(respuesta, list):
+            respuesta = respuesta.pop(0)
+        if isinstance(respuesta, BaseException):
+            raise respuesta
+        return respuesta
+
+    def create(self, *args):
+        return self._responder('create', *args)
+
+    def commit(self, *args):
+        return self._responder('commit', *args)
+
+    def status(self, *args):
+        return self._responder('status', *args)
+
+    def refund(self, *args):
+        return self._responder('refund', *args)
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +49,15 @@ def entorno(monkeypatch):
                    'SALVABOLSA_TRANSBANK_API_KEY'):
         monkeypatch.delenv(nombre, raising=False)
     monkeypatch.setenv('SALVABOLSA_API_URL', 'http://api.test/')
+
+
+@pytest.fixture
+def doble(monkeypatch):
+    def crear(**respuestas):
+        transaccion = Doble(respuestas)
+        monkeypatch.setattr(webpay, 'transaccion', lambda: transaccion)
+        return transaccion
+    return crear
 
 
 def test_credenciales_integracion_por_defecto():
@@ -88,3 +130,19 @@ def test_orden_compra_solo_caracteres_permitidos():
     assert len(orden) <= 26 and re.fullmatch(r'[A-Za-z0-9-]+', orden)
     pago = uuid4()
     assert webpay.orden_compra('Pedido ñ', pago) == pago.hex[:26]
+
+
+def test_crear_envia_orden_sesion_monto_y_retorno(doble):
+    transaccion = doble(create={'token': TOKEN, 'url': webpay.url_formulario()})
+    assert webpay.crear(pago_id=PAGO, numero_pedido='P-20261217-0001', monto=2990) == TOKEN
+    assert transaccion.llamadas == [('create', 'P-20261217-0001-ab12cd34', str(PAGO), 2990,
+                                     'http://api.test/api/v1/pagos/webpay/retorno')]
+
+
+@pytest.mark.parametrize('respuesta', [TransactionCreateError('detalle privado', 422),
+    requests.ConnectionError('detalle privado'), requests.Timeout(), {}, {'token': 'corto'}, None])
+def test_crear_error_y_red_son_error_webpay(doble, respuesta):
+    doble(create=respuesta)
+    with pytest.raises(webpay.ErrorWebpay) as exc:
+        webpay.crear(pago_id=PAGO, numero_pedido='P-20261217-0001', monto=2990)
+    assert 'detalle privado' not in str(exc.value)
