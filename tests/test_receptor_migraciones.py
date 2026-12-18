@@ -1,11 +1,13 @@
 """Probar el orden y los fallos del receptor Bash en Linux sin acceso a Docker."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="El receptor de la VPS usa Bash y flock")
 SHA = "a" * 40
@@ -87,3 +89,19 @@ def test_sin_pendientes_no_respalda_y_frontend_no_migra(recibir):
     assert codigo == 0 and "migraciones" not in pasos and "pg_dump" not in pasos
     assert recibir(comando=SHA) == (2, "")
     assert recibir(plan="invalido")[0] != 0
+
+
+def test_receptor_espera_las_sondas_de_ambos_servicios(recibir):
+    codigo, pasos = recibir(plan="actual")
+    assert codigo == 0
+    espera = int(re.search(r"up -d --wait --wait-timeout (\d+)", pasos)[1])
+    compose = Path(__file__).resolve().parents[1] / "deploy" / "compose.yaml"
+    servicios = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
+    for nombre in ("api", "planificador"):
+        sonda = servicios[nombre]["healthcheck"]
+        limite = int(sonda["timeout"].removesuffix("s"))
+        inicio = int(sonda["start_period"].removesuffix("s"))
+        intervalo = int(sonda["interval"].removesuffix("s"))
+        # En la VPS, las importaciones tardaron 10,35 s antes de consultar la base.
+        assert limite >= 15
+        assert espera >= inicio + sonda["retries"] * (intervalo + limite)
