@@ -126,6 +126,19 @@ Tras corregir el problema, vuelve a ejecutar el workflow del último commit de `
 Si cambian `compose.yaml` o `recibir.sh`, actualiza esos archivos en la VPS antes
 de publicar una versión que dependa de ellos. El pipeline solo transfiere imágenes.
 
+### Si se agota el tiempo de conexión SSH
+
+El backend intenta conectar hasta tres veces con `ConnectTimeout=20`.
+Si el envío termina con `ssh: connect to host … port 22: Connection timed out`,
+la VPS aún no recibió la imagen ni inició las migraciones de ese intento.
+El mensaje `gzip: stdout: Broken pipe` aparece cuando SSH cierra la tubería.
+
+Comprueba que el commit siga en la punta de `main` y selecciona **Re-run jobs →
+Re-run failed jobs** en Actions. Si el problema persiste, revisa `VPS_HOST`,
+`VPS_PORT` y la conectividad desde GitHub hacia la VPS. Si el registro ya muestra
+`Loaded image`, revisa el resultado de las migraciones y el estado de los
+contenedores antes de repetir el despliegue.
+
 ### Diagnosticar el arranque del backend
 
 Si Compose detiene el primer despliegue, los contenedores conservan el historial de
