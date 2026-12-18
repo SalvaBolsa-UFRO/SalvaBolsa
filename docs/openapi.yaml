@@ -172,6 +172,8 @@ paths:
         comercial habilitante (p. ej. patente) según reglas configurables (RNF-29); dirección geolocalizada
         dentro de Temuco o Padre Las Casas; horario habitual que termina a más tardar a la hora de cierre.
         La cuenta queda `PENDIENTE_VERIFICACION` hasta que el responsable confirme el correo.
+        El enlace de activación es de un solo uso y vence en 24 horas. Para solicitar otro
+        enlace se usa `POST /auth/verificacion-email/reenviar`.
       security: []
       requestBody:
         required: true
@@ -264,7 +266,7 @@ paths:
       operationId: confirmarVerificacionEmail
       summary: Confirmar verificación de correo
       description: |
-        **RF-01 paso 6 / RF-05 A1.** Consume el token del enlace de verificación. La cuenta pasa a `ACTIVA`
+        **RF-01 paso 6 / RF-02 / RF-05 A1.** Consume el token del enlace de verificación. La cuenta pasa a `ACTIVA`
         (o el nuevo correo reemplaza al anterior si es un cambio de correo).
       security: []
       requestBody:
@@ -317,7 +319,7 @@ paths:
       tags: [Auth]
       operationId: reenviarVerificacionEmail
       summary: Reenviar correo de verificación
-      description: '**RF-01 A3.** Solicita un nuevo envío del correo de verificación. La respuesta es genérica exista o no el correo.'
+      description: '**RF-01 A3 / RF-02.** Solicita un nuevo enlace para un vecino o el responsable de un comercio. La respuesta es genérica exista o no el correo.'
       security: []
       requestBody:
         required: true
@@ -3376,7 +3378,10 @@ components:
               example: Aromos2026
         rutComercial:
           type: string
-          description: RUT con guion y dígito verificador (módulo 11), sin puntos.
+          description: |
+            RUT con guion y dígito verificador (módulo 11), sin puntos.
+            El número debe tener 7 u 8 cifras después de quitar los ceros iniciales.
+            El registro de comercios rechaza números formados por una sola cifra repetida.
           pattern: '^\d{7,8}-[\dkK]$'
           example: 76543210-3
         credencialHabilitante:
