@@ -297,7 +297,8 @@ def test_pg_tiempo_agotado_vence_pago(pg, pagado, webpay_responde, clave_sesion)
 def test_pg_tiempo_agotado_orden_ajena_400(pg, pagado, cambio):
     pago_id, orden = ids_pago(pg)
     datos = dict(TBK_ORDEN_COMPRA=orden, TBK_ID_SESION=pago_id)
-    datos |= {'orden': {'TBK_ORDEN_COMPRA': orden[:-1] + '0'}, 'sesion': {'TBK_ID_SESION': str(uuid4())},
+    otra = orden[:-1] + ('1' if orden.endswith('0') else '0')  # Siempre distinta a la original.
+    datos |= {'orden': {'TBK_ORDEN_COMPRA': otra}, 'sesion': {'TBK_ID_SESION': str(uuid4())},
               'uuid': {'TBK_ID_SESION': 'no-es-uuid'}}[cambio]
     assert volver(pg['cliente'], **datos).status_code == 400
     assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
