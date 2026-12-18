@@ -247,3 +247,12 @@ def test_reembolsar_sin_estado_falla_sin_anular(doble, error):
     with pytest.raises(webpay.ErrorWebpay):
         webpay.reembolsar(TOKEN, 2990)
     assert transaccion.llamadas == [('status', TOKEN)]
+
+
+@pytest.mark.parametrize('codigo', [500, 502, 401, 0])
+def test_confirmar_error_distinto_de_422_no_consulta_estado(doble, codigo):
+    # Antes del commit, status dice INITIALIZED aunque el vecino haya pagado (verificado en integración):
+    # tomarlo como «sin pagar» vencería un pago que el commit aún puede capturar. Se reintenta después.
+    transaccion = doble(commit=TransactionCommitError('falla de Transbank', codigo), status=respuesta('INITIALIZED'))
+    assert webpay.confirmar(TOKEN) == webpay.Resultado('SIN_RESPUESTA')
+    assert transaccion.llamadas == [('commit', TOKEN)]

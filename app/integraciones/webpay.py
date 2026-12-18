@@ -121,11 +121,15 @@ def consultar(token):
 
 
 def confirmar(token):
-    """Commit; si Transbank lo rechaza (ya confirmada o sin pagar), manda el estado."""
+    """Commit; si Transbank lo rechaza con 422 (ya confirmada, sin pagar o anulada), manda el estado.
+
+    Otro error queda SIN_RESPUESTA: antes del commit, status dice INITIALIZED aunque el vecino haya
+    pagado, y leerlo como «sin pagar» vencería un pago que un nuevo commit todavía puede capturar.
+    """
     try:
         return _resultado(transaccion().commit(token))
-    except TransbankError:
-        return consultar(token)
+    except TransbankError as exc:
+        return consultar(token) if exc.code == 422 else Resultado('SIN_RESPUESTA')
     except RequestException:
         return Resultado('SIN_RESPUESTA')
 
