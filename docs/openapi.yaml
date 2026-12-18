@@ -1748,6 +1748,41 @@ paths:
               schema:
                 type: string
 
+  /pagos/webpay/retorno:
+    get:
+      tags: [Reservas y Pagos]
+      operationId: volverDeWebpay
+      summary: Navegador — vuelta desde Webpay Plus
+      description: |
+        **RF-21.** `return_url` de las transacciones de Webpay Plus. El vecino vuelve con `token_ws` (pago aprobado o
+        rechazado); la API confirma la transacción con Transbank (commit) y aplica el resultado con la misma lógica
+        que `recibirEventoPago`: un mismo token tiene un solo efecto aunque la página se recargue. Después redirige
+        (`303`) a la `urlRetorno` con que se inició el pago, donde la web o la app consultan el pedido.
+        Si Transbank no responde, el pago queda pendiente y el planificador lo concilia.
+      security: []
+      parameters:
+        - name: token_ws
+          in: query
+          required: false
+          description: Token de la transacción de Webpay (vuelta normal).
+          schema:
+            type: string
+      responses:
+        '303':
+          description: Redirige a la `urlRetorno` con que se inició el pago.
+        '400':
+          description: Parámetros que no corresponden a una vuelta de Webpay.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Token sin pago de Transbank.
+          content:
+            text/html:
+              schema:
+                type: string
+
   /vecinos/me/pedidos:
     get:
       tags: [Reservas y Pagos]

@@ -1,13 +1,18 @@
 """Ida y vuelta del navegador con Webpay Plus. Sin sesión: el token de Transbank identifica el pago."""
 import html
+import logging
 import secrets
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.integraciones import webpay
-from app.servicios import pagos_webpay
+from app.nucleo.errores import ErrorAPI
+from app.servicios import pagos_webpay, reembolsos
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix='/pagos/webpay', tags=['Reservas y Pagos'])
 
@@ -65,3 +70,38 @@ def ir_a_webpay(token: str):
                  f'<button type="submit">Ir a pagar</button></form>'
                  f'<script nonce="{nonce}">document.forms[0].submit()</script>')
     return pagina('Ir a pagar', contenido, politica=politica, nonce=nonce)
+
+
+PARAMETROS_RETORNO = [{'name': 'token_ws', 'in': 'query', 'required': False, 'schema': {'type': 'string'}}]
+RESPUESTAS_RETORNO = {
+    303: {'description': 'Redirige a la urlRetorno con que se inició el pago.'},
+    400: {'description': 'Parámetros que no corresponden a una vuelta de Webpay.',
+          'content': {'text/html': {'schema': {'type': 'string'}}}},
+    404: {'description': 'Token sin pago de Transbank.', 'content': {'text/html': {'schema': {'type': 'string'}}}},
+}
+
+
+async def responder_retorno(parametros):
+    try:
+        url = await run_in_threadpool(pagos_webpay.retorno, parametros)
+    except ErrorAPI as exc:
+        if exc.estado == 404:
+            return no_encontrado()
+        return pagina('Vuelta inválida', '<h1>No pudimos identificar el pago</h1>'
+                      '<p>Revisa el estado de tu pedido en Mis rescates.</p>', 400)
+    except Exception:
+        logger.error('Webpay: falló la vuelta del vecino.')
+        return pagina('Pago en revisión', '<h1>Estamos revisando tu pago</h1>'
+                      '<p>Revisa el estado de tu pedido en Mis rescates en unos minutos.</p>', 500)
+    try:
+        # Igual que el webhook: un pago tardío puede dejar un reembolso listo para enviar.
+        await run_in_threadpool(reembolsos.enviar_pendientes, 1)
+    except Exception:
+        pass
+    return volver(url)
+
+
+@router.get('/retorno', operation_id='volverDeWebpay', status_code=303, response_class=HTMLResponse,
+            responses=RESPUESTAS_RETORNO, openapi_extra={'security': [], 'parameters': PARAMETROS_RETORNO})
+async def volver_de_webpay(request: Request):
+    return await responder_retorno(dict(request.query_params))

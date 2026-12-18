@@ -6,6 +6,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.integraciones import webpay
 from app.main import app
 from app.servicios import eventos_pago, reloj
 from test_carrito import filas, pg  # noqa: F401
@@ -91,3 +92,75 @@ def test_pg_webhook_simulador_no_toca_pago_transbank(pg, pagado, monkeypatch):
     res = enviar(pg['cliente'], evento_aprobado(pagado).model_dump(mode='json'))
     assert res.status_code == 404
     assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
+
+
+RESULTADO = 'https://web.test/vecino/carrito/resultado'
+
+
+def volver(cliente, **parametros):
+    return cliente.get('/api/v1/pagos/webpay/retorno', params=parametros, follow_redirects=False)
+
+
+@pytest.fixture
+def webpay_responde(pg, pagado, monkeypatch):
+    """Fija la url de retorno y lo que responde Transbank al confirmar."""
+    filas(pg, 'UPDATE salvabolsa.pagos SET url_retorno=%s RETURNING id', (RESULTADO,))
+    llamadas = []
+    def responder(resultado):
+        def confirmar(token):
+            llamadas.append(token)
+            return resultado
+        monkeypatch.setattr(webpay, 'confirmar', confirmar)
+        return llamadas
+    return responder
+
+
+def test_pg_retorno_aprobado_confirma_pedido(pg, pagado, claves, webpay_responde):  # noqa: F811
+    token = pagado['sesionPagoId']
+    llamadas = webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED'))
+    res = volver(pg['cliente'], token_ws=token)
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO and llamadas == [token]
+    pago, = filas(pg, 'SELECT estado,transaccion_externa_id FROM salvabolsa.pagos')
+    assert pago == {'estado': 'APROBADO', 'transaccion_externa_id': 'P-orden-1'}
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'CONFIRMADO'}]
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.credenciales_retiro')) == 1
+    assert filas(pg, 'SELECT proveedor,evento_externo_id FROM salvabolsa.eventos_pasarela') == [
+        {'proveedor': 'TRANSBANK', 'evento_externo_id': 'tbk:' + token}]
+
+
+def test_pg_retorno_rechazado_permite_reintentar(pg, pagado, pedido, webpay_responde):  # noqa: F811
+    webpay_responde(webpay.Resultado('RECHAZADO', pagado['monto'], 'P-orden-1', 'status=FAILED response_code=-1'))
+    assert volver(pg['cliente'], token_ws=pagado['sesionPagoId']).status_code == 303
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'RECHAZADO'}]
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'EN_CARRITO'}]
+    otro = pagar(pg, pedido['pedidoId'])
+    assert otro.status_code == 201 and otro.json()['sesionPagoId'] != pagado['sesionPagoId']
+
+
+@pytest.mark.parametrize('estado', ['SIN_RESPUESTA', 'INICIADO'])
+def test_pg_retorno_sin_respuesta_deja_pendiente(pg, pagado, webpay_responde, estado):
+    webpay_responde(webpay.Resultado(estado))
+    res = volver(pg['cliente'], token_ws=pagado['sesionPagoId'])
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
+    assert filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela') == []
+
+
+def test_pg_retorno_error_al_aplicar_igual_vuelve(pg, pagado, webpay_responde, monkeypatch):
+    webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED'))
+    monkeypatch.setattr(eventos_pago, 'procesar', MagicMock(side_effect=RuntimeError('privado')))
+    res = volver(pg['cliente'], token_ws=pagado['sesionPagoId'])
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
+
+
+def test_pg_retorno_token_desconocido_404(pg, pagado):
+    res = volver(pg['cliente'], token_ws='ef' * 32)
+    assert res.status_code == 404 and res.headers['content-type'].startswith('text/html')
+
+
+@pytest.mark.parametrize('parametros', [{}, {'token_ws': 'corto'}, {'token_ws': 'x' * 64}, {'otro': '1'}])
+def test_retorno_parametros_invalidos_400(cliente, parametros):
+    res = volver(cliente, **parametros)
+    assert res.status_code == 400 and res.headers['content-type'].startswith('text/html')
+    psycopg.connect.assert_not_called()
