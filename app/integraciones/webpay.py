@@ -1,0 +1,55 @@
+"""Webpay Plus de Transbank: el único módulo que usa el SDK oficial."""
+from os import getenv
+from urllib.parse import urlsplit
+
+from transbank.common.integration_api_keys import IntegrationApiKeys
+from transbank.common.integration_commerce_codes import IntegrationCommerceCodes
+from transbank.common.integration_type import IntegrationType
+from transbank.common.options import WebpayOptions
+from transbank.webpay.webpay_plus.transaction import Transaction
+
+TRANSBANK = 'TRANSBANK'
+# El SDK espera 600 s por defecto; una respuesta lenta no debe retener al vecino.
+TIMEOUT = 10
+AMBIENTES = {'integracion': IntegrationType.TEST, 'produccion': IntegrationType.LIVE}
+URL_FORMULARIO = {'integracion': 'https://webpay3gint.transbank.cl/webpayserver/initTransaction',
+                  'produccion': 'https://webpay3g.transbank.cl/webpayserver/initTransaction'}
+
+
+class ErrorWebpay(Exception):
+    pass
+
+
+def ambiente():
+    valor = getenv('SALVABOLSA_TRANSBANK_AMBIENTE', 'integracion')
+    if valor not in AMBIENTES:
+        raise ErrorWebpay('Ambiente de Transbank no válido.')
+    return valor
+
+
+def transaccion():
+    actual = ambiente()
+    codigo = getenv('SALVABOLSA_TRANSBANK_CODIGO')
+    clave = getenv('SALVABOLSA_TRANSBANK_API_KEY')
+    if not codigo and not clave and actual == 'integracion':
+        # Credenciales públicas de prueba que Transbank publica para integración.
+        codigo, clave = IntegrationCommerceCodes.WEBPAY_PLUS, IntegrationApiKeys.WEBPAY
+    if not codigo or not clave:
+        raise ErrorWebpay('Faltan las credenciales de Transbank.')
+    return Transaction(WebpayOptions(codigo, clave, AMBIENTES[actual], timeout=TIMEOUT))
+
+
+def url_api():
+    valor = (getenv('SALVABOLSA_API_URL') or '').rstrip('/')
+    uri = urlsplit(valor)
+    if uri.scheme not in ('http', 'https') or not uri.hostname:
+        raise ErrorWebpay('SALVABOLSA_API_URL debe ser una URL http o https.')
+    return valor
+
+
+def url_retorno():
+    return url_api() + '/api/v1/pagos/webpay/retorno'
+
+
+def url_formulario():
+    return URL_FORMULARIO[ambiente()]
