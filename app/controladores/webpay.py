@@ -2,7 +2,7 @@
 import html
 import logging
 import secrets
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -81,14 +81,18 @@ RESPUESTAS_RETORNO = {
 }
 
 
+def vuelta_invalida():
+    return pagina('Vuelta inválida', '<h1>No pudimos identificar el pago</h1>'
+                  '<p>Revisa el estado de tu pedido en Mis rescates.</p>', 400)
+
+
 async def responder_retorno(parametros):
     try:
         url = await run_in_threadpool(pagos_webpay.retorno, parametros)
     except ErrorAPI as exc:
         if exc.estado == 404:
             return no_encontrado()
-        return pagina('Vuelta inválida', '<h1>No pudimos identificar el pago</h1>'
-                      '<p>Revisa el estado de tu pedido en Mis rescates.</p>', 400)
+        return vuelta_invalida()
     except Exception:
         logger.error('Webpay: falló la vuelta del vecino.')
         return pagina('Pago en revisión', '<h1>Estamos revisando tu pago</h1>'
@@ -105,3 +109,21 @@ async def responder_retorno(parametros):
             responses=RESPUESTAS_RETORNO, openapi_extra={'security': [], 'parameters': PARAMETROS_RETORNO})
 async def volver_de_webpay(request: Request):
     return await responder_retorno(dict(request.query_params))
+
+
+@router.post('/retorno', operation_id='volverDeWebpayPost', status_code=303, response_class=HTMLResponse,
+             responses=RESPUESTAS_RETORNO, openapi_extra={'security': [], 'requestBody': {
+                 'required': False, 'content': {'application/x-www-form-urlencoded': {'schema': {
+                     'type': 'object', 'properties': {'token_ws': {'type': 'string'}}}}}}})
+async def volver_de_webpay_post(request: Request):
+    # Webpay envía un formulario chico: se lee sin python-multipart y con límites.
+    if request.headers.get('content-type', '').split(';')[0].strip() != 'application/x-www-form-urlencoded':
+        return vuelta_invalida()
+    cuerpo = await request.body()
+    try:
+        if len(cuerpo) > 4096:
+            raise ValueError()
+        formulario = parse_qsl(cuerpo.decode('utf-8'), max_num_fields=10)
+    except (UnicodeDecodeError, ValueError):
+        return vuelta_invalida()
+    return await responder_retorno(dict(request.query_params) | dict(formulario))

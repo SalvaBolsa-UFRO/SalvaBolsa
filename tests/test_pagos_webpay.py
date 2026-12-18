@@ -164,3 +164,26 @@ def test_retorno_parametros_invalidos_400(cliente, parametros):
     res = volver(cliente, **parametros)
     assert res.status_code == 400 and res.headers['content-type'].startswith('text/html')
     psycopg.connect.assert_not_called()
+
+
+def volver_post(cliente, cuerpo, tipo='application/x-www-form-urlencoded'):
+    return cliente.post('/api/v1/pagos/webpay/retorno', content=cuerpo,
+                        headers={'Content-Type': tipo}, follow_redirects=False)
+
+
+def test_pg_retorno_post_formulario(pg, pagado, claves, webpay_responde):  # noqa: F811
+    # En integración, Webpay vuelve por POST cuando el vecino anula; se acepta igual que el GET.
+    webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED'))
+    res = volver_post(pg['cliente'], f"token_ws={pagado['sesionPagoId']}")
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'APROBADO'}]
+
+
+@pytest.mark.parametrize('cuerpo,tipo', [(b'token_ws=\xff', 'application/x-www-form-urlencoded'),
+    ('&'.join(f'c{i}=1' for i in range(20)), 'application/x-www-form-urlencoded'),
+    ('token_ws=' + 'a' * 5000, 'application/x-www-form-urlencoded'),
+    ('{"token_ws": "x"}', 'application/json')])
+def test_retorno_post_invalido_400(cliente, cuerpo, tipo):
+    res = volver_post(cliente, cuerpo, tipo)
+    assert res.status_code == 400 and res.headers['content-type'].startswith('text/html')
+    psycopg.connect.assert_not_called()

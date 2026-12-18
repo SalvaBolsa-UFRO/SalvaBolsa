@@ -25,7 +25,7 @@ def test_version_servidores_y_sesion(contrato):
 
 def test_cantidad_operaciones(contrato):
     metodos = {"get", "post", "put", "patch", "delete"}
-    assert sum(m in metodos for p in contrato["paths"].values() for m in p) == 51
+    assert sum(m in metodos for p in contrato["paths"].values() for m in p) == 52
 
 
 def test_esquemas_publicacion(contrato):

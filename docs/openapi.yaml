@@ -1782,6 +1782,39 @@ paths:
             text/html:
               schema:
                 type: string
+    post:
+      tags: [Reservas y Pagos]
+      operationId: volverDeWebpayPost
+      summary: Navegador — vuelta desde Webpay Plus por formulario
+      description: |
+        **RF-21.** Igual que `volverDeWebpay`, para las vueltas que Webpay envía como formulario `POST`
+        (en integración, por ejemplo, cuando el vecino anula). Cuerpo `application/x-www-form-urlencoded` de hasta
+        4 KB y 10 campos; los parámetros de la URL también se consideran.
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                token_ws:
+                  type: string
+      responses:
+        '303':
+          description: Redirige a la `urlRetorno` con que se inició el pago.
+        '400':
+          description: Cuerpo o parámetros que no corresponden a una vuelta de Webpay.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Token sin pago de Transbank.
+          content:
+            text/html:
+              schema:
+                type: string
 
   /vecinos/me/pedidos:
     get:
