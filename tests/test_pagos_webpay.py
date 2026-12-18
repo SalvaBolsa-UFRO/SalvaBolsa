@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.integraciones import webpay
 from app.main import app
 from app.servicios import eventos_pago, pagos_webpay, reloj
-from test_carrito import filas, pg  # noqa: F401
+from test_carrito import AHORA, filas, pg  # noqa: F401
 from test_credenciales import claves  # noqa: F401
 from test_eventos_pago import SECRETO, enviar
 from test_pagos import pagar, pedido, transbank  # noqa: F401
@@ -312,3 +312,59 @@ def test_pg_tiempo_agotado_y_luego_aprobado_igual_confirma(pg, pagado, claves, w
     assert volver(pg['cliente'], token_ws=pagado['sesionPagoId']).status_code == 303
     assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'APROBADO'}]
     assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'CONFIRMADO'}]
+
+
+@pytest.fixture
+def conciliacion(pg, monkeypatch):
+    """Adelanta el reloj y fija lo que responde Transbank al confirmar en la conciliación."""
+    llamadas = []
+    def preparar(resultado, minutos=11):
+        monkeypatch.setattr(reloj, 'ahora', lambda c: AHORA + timedelta(minutes=minutos))
+        def confirmar(token):
+            llamadas.append(token)
+            if isinstance(resultado, BaseException):
+                raise resultado
+            return resultado
+        monkeypatch.setattr(webpay, 'confirmar', confirmar)
+        return llamadas
+    return preparar
+
+
+def test_pg_conciliar_pagado_sin_volver_confirma(pg, pagado, claves, conciliacion):  # noqa: F811
+    # Pagó y cerró el navegador antes de volver: el planificador confirma con Transbank.
+    llamadas = conciliacion(webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED'))
+    assert pagos_webpay.conciliar() == 1 and llamadas == [pagado['sesionPagoId']]
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'APROBADO'}]
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'CONFIRMADO'}]
+    assert pagos_webpay.conciliar() == 0 and len(llamadas) == 1
+
+
+def test_pg_conciliar_iniciado_vence(pg, pagado, conciliacion):
+    conciliacion(webpay.Resultado('INICIADO'))
+    assert pagos_webpay.conciliar() == 1
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'VENCIDO'}]
+
+
+@pytest.mark.parametrize('minutos', [10, 7 * 24 * 60])
+def test_pg_conciliar_ignora_recientes_y_antiguos(pg, pagado, conciliacion, minutos):
+    llamadas = conciliacion(webpay.Resultado('INICIADO'), minutos)
+    assert pagos_webpay.conciliar() == 0 and llamadas == []
+
+
+def test_pg_conciliar_ignora_simulador(pg, pedido, conciliacion):  # noqa: F811
+    assert pagar(pg, pedido['pedidoId']).status_code == 201
+    llamadas = conciliacion(webpay.Resultado('INICIADO'))
+    assert pagos_webpay.conciliar() == 0 and llamadas == []
+
+
+@pytest.mark.parametrize('resultado', [webpay.Resultado('SIN_RESPUESTA'), RuntimeError('privado')])
+def test_pg_conciliar_sin_respuesta_no_cambia(pg, pagado, conciliacion, resultado):
+    conciliacion(resultado)
+    assert pagos_webpay.conciliar() == 0
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
+
+
+@pytest.mark.parametrize('limite', [0, -1, 1.5, '1'])
+def test_conciliar_limite_invalido(limite):
+    with pytest.raises(ValueError):
+        pagos_webpay.conciliar(limite)

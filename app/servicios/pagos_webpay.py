@@ -116,3 +116,32 @@ def retorno(parametros):
         sin_fallar(pago, lambda: vencer(pago))
         return pago['url_retorno']
     raise invalida()
+
+
+def conciliar(limite=20, *, verificar=None):
+    """Pagos que no volvieron de Webpay: después de los 10 min del formulario se resuelven con Transbank.
+
+    El estado de una transacción se puede consultar hasta 7 días después de creada.
+    """
+    if type(limite) is not int or limite < 1:
+        raise ValueError('Límite inválido.')
+    with psycopg.connect(row_factory=dict_row) as conn:
+        instante = reloj.ahora(conn)
+        candidatos = conn.execute(CONSULTA + """pa.estado='PENDIENTE' AND pa.sesion_externa_id IS NOT NULL
+            AND pa.creado_at <= %s - interval '11 minutes' AND pa.creado_at > %s - interval '7 days'
+            ORDER BY pa.creado_at,pa.id LIMIT %s""", (webpay.TRANSBANK, instante, instante, limite)).fetchall()
+    cambiados = 0
+    for pago in candidatos:
+        if verificar:
+            verificar()
+        try:
+            # Commit tardío si pagó sin volver; si no pagó, el estado sigue INITIALIZED y el pago vence.
+            resultado = webpay.confirmar(pago['sesion_externa_id'])
+            if resultado.estado == 'INICIADO':
+                respuesta = vencer(pago)
+            else:
+                respuesta = aplicar(pago, resultado, 'tbk:' + pago['sesion_externa_id'])
+            cambiados += int(bool(respuesta) and respuesta['resultado'] == 'PROCESADO')
+        except Exception:
+            logger.error('Webpay: no se pudo conciliar el pago %s.', pago['id'])
+    return cambiados
