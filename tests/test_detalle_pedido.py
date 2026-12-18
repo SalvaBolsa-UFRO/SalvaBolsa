@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
 from app.main import app
+from app.servicios import compras_pagos
 from test_rescates import pedidos  # Reutiliza la fixture PostgreSQL con rollback y opt-in.
 
 
@@ -218,3 +219,15 @@ def test_reembolso_en_lista_y_detalle(lectura, firmar, caso, motivo, intentos):
     if not intentos:
         assert devolucion["estado"] == "SOLICITADO"
         assert "completadoEn" not in devolucion
+
+
+@pytest.mark.parametrize("ultimo", ["RECHAZADO", "PENDIENTE"])
+def test_varios_intentos_muestra_el_ultimo(lectura, ultimo):
+    # Anular en Webpay y reintentar deja varios pagos sin aplicar; la vuelta muestra el último intento.
+    fila = lectura["fila"] | dict(estado="EN_CARRITO")
+    anulado = lectura["pagos"][0] | dict(id=uuid4(), estado="RECHAZADO", aplicado=False, aprobado_at=None,
+                                         sesion_externa_id="sesion-anulada", transaccion_externa_id=None)
+    reintento = anulado | dict(id=uuid4(), estado=ultimo, sesion_externa_id="sesion-reintento")
+    # La consulta entrega los pagos de cada pedido del más nuevo al más antiguo.
+    pago = compras_pagos.presentar_pedido(fila, lectura["detalles"], [reintento, anulado], [])["pago"]
+    assert pago == dict(estado=ultimo, pagoTardio=False, sesionPagoId="sesion-reintento")
