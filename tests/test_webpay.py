@@ -6,6 +6,7 @@ import requests
 from transbank.common.integration_type import IntegrationType
 from transbank.error.transaction_commit_error import TransactionCommitError
 from transbank.error.transaction_create_error import TransactionCreateError
+from transbank.error.transaction_refund_error import TransactionRefundError
 from transbank.error.transaction_status_error import TransactionStatusError
 
 from app.integraciones import webpay
@@ -213,3 +214,36 @@ def test_monto_decimal_entero_se_acepta(doble):
     doble(status=respuesta(amount=2990.0))
     resultado = webpay.consultar(TOKEN)
     assert (resultado.estado, resultado.monto, type(resultado.monto)) == ('APROBADO', 2990, int)
+
+
+@pytest.mark.parametrize('estado', ['NULLIFIED', 'PARTIALLY_NULLIFIED', 'REVERSED'])
+def test_reembolsar_ya_anulado_no_llama_refund(doble, estado):
+    # Si la respuesta de una anulación anterior se perdió, no se anula dos veces.
+    transaccion = doble(status=respuesta(estado))
+    webpay.reembolsar(TOKEN, 2990)
+    assert transaccion.llamadas == [('status', TOKEN)]
+
+
+@pytest.mark.parametrize('anulacion', [{'type': 'REVERSED'},
+    {'type': 'NULLIFIED', 'response_code': 0, 'authorization_code': '123456', 'balance': 0}])
+def test_reembolsar_reversed_y_nullified_ok(doble, anulacion):
+    transaccion = doble(status=respuesta(), refund=anulacion)
+    webpay.reembolsar(TOKEN, 2990)
+    assert transaccion.llamadas == [('status', TOKEN), ('refund', TOKEN, 2990)]
+
+
+@pytest.mark.parametrize('anulacion', [{'type': 'NULLIFIED', 'response_code': -1}, {'type': 'NULLIFIED'},
+    {'type': 'OTRO'}, None, TransactionRefundError('detalle privado', 422), requests.Timeout()])
+def test_reembolsar_response_code_no_0_falla(doble, anulacion):
+    doble(status=respuesta(), refund=anulacion)
+    with pytest.raises(webpay.ErrorWebpay) as exc:
+        webpay.reembolsar(TOKEN, 2990)
+    assert 'detalle privado' not in str(exc.value)
+
+
+@pytest.mark.parametrize('error', [TransactionStatusError('x', 500), requests.ConnectionError()])
+def test_reembolsar_sin_estado_falla_sin_anular(doble, error):
+    transaccion = doble(status=error)
+    with pytest.raises(webpay.ErrorWebpay):
+        webpay.reembolsar(TOKEN, 2990)
+    assert transaccion.llamadas == [('status', TOKEN)]

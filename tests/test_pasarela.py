@@ -91,3 +91,23 @@ def test_transferir_simulado_con_transbank(monkeypatch):
     args = dict(transferencia_id=uuid4(), idempotencia=uuid4(), monto=17000, cuenta={})
     referencia = pasarela.transferir(**args)
     assert referencia.startswith('tr_') and referencia == pasarela.transferir(**args)
+
+
+def test_transbank_reembolsar_usa_token_del_pago(monkeypatch):
+    # El proveedor del pago manda, aunque la configuración haya cambiado después.
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'simulador')
+    llamadas = []
+    monkeypatch.setattr(webpay, 'reembolsar', lambda token, monto: llamadas.append((token, monto)))
+    pago = uuid4()
+    referencia = pasarela.reembolsar(pago_id=pago, idempotencia=uuid4(), monto=2990,
+                                     proveedor='TRANSBANK', sesion_externa_id=TOKEN)
+    assert referencia == f'tbk-reembolso:{pago}' and llamadas == [(TOKEN, 2990)]
+
+
+def test_transbank_reembolsar_error_es_error_pasarela(monkeypatch):
+    def fallar(token, monto):
+        raise webpay.ErrorWebpay('detalle')
+    monkeypatch.setattr(webpay, 'reembolsar', fallar)
+    with pytest.raises(pasarela.ErrorPasarela):
+        pasarela.reembolsar(pago_id=uuid4(), idempotencia=uuid4(), monto=2990,
+                            proveedor='TRANSBANK', sesion_externa_id=TOKEN)

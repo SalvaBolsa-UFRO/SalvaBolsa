@@ -128,3 +128,22 @@ def confirmar(token):
         return consultar(token)
     except RequestException:
         return Resultado('SIN_RESPUESTA')
+
+
+ANULADOS = {'NULLIFIED', 'PARTIALLY_NULLIFIED', 'REVERSED'}
+
+
+def reembolsar(token, monto):
+    """Reversa o anulación del pago. Si ya estaba anulado (respuesta perdida), no se repite."""
+    try:
+        estado = transaccion().status(token)
+        if isinstance(estado, dict) and estado.get('status') in ANULADOS:
+            return
+        respuesta = transaccion().refund(token, monto)
+    except (TransbankError, RequestException):
+        raise ErrorWebpay('No se pudo anular el pago en Webpay.') from None
+    if isinstance(respuesta, dict) and (respuesta.get('type') == 'REVERSED' or (
+            respuesta.get('type') == 'NULLIFIED' and type(respuesta.get('response_code')) is int
+            and respuesta['response_code'] == 0)):
+        return
+    raise ErrorWebpay('Webpay no confirmó la anulación.')

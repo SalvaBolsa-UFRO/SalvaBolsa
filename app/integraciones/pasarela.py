@@ -45,7 +45,14 @@ def crear_sesion(*, pago_id, idempotencia, numero_pedido, monto, vence_at, url_r
     return SesionExterna(sesion_id, url_sesion(sesion_id))
 
 
-def reembolsar(*, pago_id, idempotencia, monto):
+def reembolsar(*, pago_id, idempotencia, monto, proveedor=PROVEEDOR, sesion_externa_id=None):
+    if proveedor == webpay.TRANSBANK:
+        # Se anula con el token del pago; hay un solo reembolso por pago.
+        try:
+            webpay.reembolsar(sesion_externa_id, monto)
+        except webpay.ErrorWebpay:
+            raise ErrorPasarela('Pasarela no disponible.') from None
+        return f'tbk-reembolso:{pago_id}'
     if getenv('SALVABOLSA_PASARELA') != 'simulador':
         raise ErrorPasarela('Pasarela no disponible.')
     return 'rf_' + sha256(str(idempotencia).encode('ascii')).hexdigest()
