@@ -330,3 +330,17 @@ def test_pg_transbank_guarda_proveedor(pg, pedido, transbank):
     assert transbank == [dict(pago_id=pago['id'], numero_pedido=pedido['numeroPedido'], monto=pedido['total'])]
     otra = pagar(pg, pedido['pedidoId'])
     assert otra.json()['urlPago'] == res.json()['urlPago'] and len(transbank) == 1
+
+
+@pytest.mark.parametrize('segundos,reutiliza', [(299, True), (300, False)])
+def test_pg_transbank_no_reutiliza_sesion_de_mas_de_5_minutos(pg, pedido, transbank, monkeypatch,
+                                                              segundos, reutiliza):
+    # El token de Webpay vive 5 minutos: después hay que crear otra transacción.
+    primero = pagar(pg, pedido['pedidoId'])
+    assert primero.status_code == 201, primero.text
+    monkeypatch.setattr(reloj, 'ahora', lambda c: AHORA + timedelta(seconds=segundos))
+    segundo = pagar(pg, pedido['pedidoId'])
+    assert segundo.status_code == 201, segundo.text
+    misma = segundo.json()['sesionPagoId'] == primero.json()['sesionPagoId']
+    assert misma is reutiliza
+    assert len(filas(pg, 'SELECT id FROM salvabolsa.pagos')) == (1 if reutiliza else 2)

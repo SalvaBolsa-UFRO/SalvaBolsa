@@ -85,9 +85,11 @@ def preparar(vecino, pedido_id, datos, clave):
             if pago['estado'] not in {'CREADO', 'PENDIENTE'} or pago['vence_at'] <= instante:
                 raise ErrorAPI(409, 'TRANSICION_NO_PERMITIDA', 'Este intento de pago ya terminó.')
         else:
+            # El token de Webpay vive 5 minutos: pasado ese plazo se crea otra transacción.
             pago = conn.execute("""SELECT * FROM salvabolsa.pagos WHERE pedido_id=%s
                 AND estado IN ('CREADO','PENDIENTE') AND vence_at>%s
-                ORDER BY creado_at,id LIMIT 1 FOR UPDATE""", (pedido_id, instante)).fetchone()
+                AND NOT (proveedor='TRANSBANK' AND creado_at <= %s - interval '5 minutes')
+                ORDER BY creado_at,id LIMIT 1 FOR UPDATE""", (pedido_id, instante, instante)).fetchone()
         if pago is None:
             proveedor = pasarela.proveedor_pagos()
             externa = uuid5(NAMESPACE_URL, f'salvabolsa:pago:{vecino}:{clave}')
