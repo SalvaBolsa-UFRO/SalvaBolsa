@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!app/
+!app/**/*.py
+!app/integraciones/recursos/*.png
+!migrations/
+!migrations/*.sql
+migrations/*.md
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.pem
+**/*.key

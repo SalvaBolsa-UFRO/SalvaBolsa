@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+psycopg[binary]
+pglast>=7.25,<8
+pytest
+httpx
+openapi-spec-validator
+PyJWT[crypto]
+email-validator
+argon2-cffi

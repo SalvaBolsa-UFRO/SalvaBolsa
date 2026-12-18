@@ -1,0 +1,132 @@
+name: Backend
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  pruebas:
+    name: Pruebas con PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: salvabolsa_test
+          POSTGRES_USER: salvabolsa_ci
+          POSTGRES_PASSWORD: salvabolsa_ci
+          TZ: America/Santiago
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U salvabolsa_ci -d salvabolsa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGDATABASE: salvabolsa_test
+      PGUSER: salvabolsa_ci
+      PGPASSWORD: salvabolsa_ci
+      PGTZ: America/Santiago
+      SALVA_TEST_POSTGRES: '1'
+      SALVA_TEST_MIGRACIONES: '1'
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+
+      - name: Probar todas las migraciones en PostgreSQL desechable
+        env:
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X --set ON_ERROR_STOP=1 --file=db/SalvaBolsa_PostgreSQL.sql
+          plan=$(python -m app.migraciones plan)
+          python -m app.migraciones aplicar --esperado "$plan" --aprobar "$plan"
+          test "$(python -m app.migraciones plan)" = actual
+
+      - name: Ejecutar la suite del backend
+        env:
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+        run: python -m pytest -q -ra
+
+  desplegar:
+    name: Desplegar backend en la VPS
+    needs: pruebas
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    environment: vps
+    timeout-minutes: 20
+    env:
+      IMAGEN: salvabolsa-backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Construir la imagen del commit probado
+        shell: bash
+        run: |
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGEN:$GITHUB_SHA" .
+
+      - name: Comprobar que main sigue en este commit
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$actual" == "$GITHUB_SHA" ]]; then
+            echo "vigente=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main cambió. Se omite el despliegue de $GITHUB_SHA."
+          fi
+
+      - name: Enviar la imagen y esperar la verificación de la VPS
+        if: steps.revision.outputs.vigente == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?Falta VPS_HOST}" "${VPS_USER:?Falta VPS_USER}"
+          : "${VPS_SSH_KEY:?Falta VPS_SSH_KEY}" "${VPS_KNOWN_HOSTS:?Falta VPS_KNOWN_HOSTS}"
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/known_hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$dir/known_hosts"
+          unset VPS_SSH_KEY
+          docker image save "$IMAGEN:$GITHUB_SHA" | gzip -1 | \
+            ssh -T -i "$dir/key" -p "$VPS_PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$dir/known_hosts" \
+              -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+              "$VPS_USER@$VPS_HOST" "migrar-v1 $GITHUB_SHA"
