@@ -35,7 +35,7 @@ def contenido(texto, asunto):
     if url and "/verificar-correo" in url:
         return {
             "asunto": "Verifica tu correo en SalvaBolsa",
-            "previa": "Un paso más y empiezas a rescatar comida cerca de ti.",
+            "previa": "Confirma tu correo para activar tu cuenta de SalvaBolsa.",
             "titulo": "¡Bienvenido a SalvaBolsa!",
             "parrafos": [
                 "Gracias por sumarte. En SalvaBolsa los locales de Temuco y Padre "

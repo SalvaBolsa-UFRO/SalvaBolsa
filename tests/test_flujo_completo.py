@@ -54,6 +54,8 @@ class Flujo:
         cuerpo = datos_comercio(**{'responsable.email': f'{uuid4().hex}@example.com', 'rutComercial': rut})
         self.http('post', '/auth/registro/comercio', 201, json=cuerpo)
         cuenta = cuerpo['responsable']
+        token = self.correos.pop(cuenta['email'])
+        self.http('post', '/auth/verificacion-email/confirmar', json={'token': token})
         return cuenta, self.login(cuenta)
 
     def publicar(self, headers, cantidad=2):
