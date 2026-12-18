@@ -125,3 +125,22 @@ Tras corregir el problema, vuelve a ejecutar el workflow del último commit de `
 
 Si cambian `compose.yaml` o `recibir.sh`, actualiza esos archivos en la VPS antes
 de publicar una versión que dependa de ellos. El pipeline solo transfiere imágenes.
+
+### Diagnosticar el arranque del backend
+
+Si Compose detiene el primer despliegue, los contenedores conservan el historial de
+sus últimas sondas. Desde la cuenta de despliegue puedes consultar la salida y la
+duración de cada intento.
+
+```bash
+docker inspect -f '{{.Name}}{{range .State.Health.Log}}{{println}}{{.Start}} {{.End}} exit={{.ExitCode}} {{.Output}}{{end}}' \
+  salvabolsa-api-1 salvabolsa-planificador-1
+```
+
+Las sondas de la API y el planificador tienen 35 segundos para completar cada
+intento. Compose les da 60 segundos de arranque y el receptor espera hasta 270
+segundos por ambos servicios en paralelo. Si aparece `Health check exceeded
+timeout (8s)`, los contenedores aún tienen la configuración anterior. Actualiza
+los dos archivos de despliegue y reintenta el trabajo fallido del commit vigente
+de `main`. Cuando termine, comprueba que ambos servicios figuren como `healthy`
+en `docker compose ps`.
