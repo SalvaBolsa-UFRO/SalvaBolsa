@@ -1,6 +1,7 @@
 import re
 from datetime import datetime
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -278,3 +279,35 @@ def test_pg_error_con_token_ws_y_tbk_token_es_anulado(pg, pagado, webpay_respond
 def test_retorno_anulado_invalido_400(cliente, parametros):
     assert volver(cliente, **parametros).status_code == 400
     psycopg.connect.assert_not_called()
+
+
+@pytest.mark.parametrize('clave_sesion', ['TBK_ID_SESION', 'TBK_ID_SESSION'])
+def test_pg_tiempo_agotado_vence_pago(pg, pagado, webpay_responde, clave_sesion):
+    # La documentación de Transbank escribe la sesión de las dos formas.
+    llamadas = webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'x', 'no debe usarse'))
+    pago_id, orden = ids_pago(pg)
+    res = volver(pg['cliente'], **{'TBK_ORDEN_COMPRA': orden, clave_sesion: pago_id})
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO and llamadas == []
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'VENCIDO'}]
+    assert filas(pg, 'SELECT evento_externo_id FROM salvabolsa.eventos_pasarela') == [
+        {'evento_externo_id': 'tbk-vencida:' + pago_id}]
+
+
+@pytest.mark.parametrize('cambio', ['orden', 'sesion', 'uuid'])
+def test_pg_tiempo_agotado_orden_ajena_400(pg, pagado, cambio):
+    pago_id, orden = ids_pago(pg)
+    datos = dict(TBK_ORDEN_COMPRA=orden, TBK_ID_SESION=pago_id)
+    datos |= {'orden': {'TBK_ORDEN_COMPRA': orden[:-1] + '0'}, 'sesion': {'TBK_ID_SESION': str(uuid4())},
+              'uuid': {'TBK_ID_SESION': 'no-es-uuid'}}[cambio]
+    assert volver(pg['cliente'], **datos).status_code == 400
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
+
+
+def test_pg_tiempo_agotado_y_luego_aprobado_igual_confirma(pg, pagado, claves, webpay_responde):  # noqa: F811
+    # Si Transbank igual aprueba después, la lógica existente aplica el pago vencido.
+    webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED'))
+    pago_id, orden = ids_pago(pg)
+    assert volver(pg['cliente'], TBK_ORDEN_COMPRA=orden, TBK_ID_SESION=pago_id).status_code == 303
+    assert volver(pg['cliente'], token_ws=pagado['sesionPagoId']).status_code == 303
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'APROBADO'}]
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pedidos') == [{'estado': 'CONFIRMADO'}]

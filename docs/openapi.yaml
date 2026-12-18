@@ -1761,6 +1761,8 @@ paths:
         Si Transbank no responde, el pago queda pendiente y el planificador lo concilia.
         Con `TBK_TOKEN` (el vecino anuló, o vuelve desde la página de error de Webpay) no hay commit: el pago queda
         rechazado y el vecino puede reintentar con una nueva `X-Idempotency-Key`.
+        Con solo `TBK_ORDEN_COMPRA` y `TBK_ID_SESION` se agotó el tiempo del formulario: el pago vence. Si Transbank
+        aprueba después, se aplica como pago tardío.
       security: []
       parameters:
         - name: token_ws
@@ -1785,6 +1787,12 @@ paths:
           in: query
           required: false
           description: Identificador de sesión (`session_id`), que es el id del pago.
+          schema:
+            type: string
+        - name: TBK_ID_SESSION
+          in: query
+          required: false
+          description: Igual que `TBK_ID_SESION`; la documentación de Transbank usa ambas formas.
           schema:
             type: string
       responses:
@@ -1832,6 +1840,8 @@ paths:
                 TBK_ORDEN_COMPRA:
                   type: string
                 TBK_ID_SESION:
+                  type: string
+                TBK_ID_SESSION:
                   type: string
       responses:
         '200':

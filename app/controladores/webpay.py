@@ -79,7 +79,7 @@ def ir_a_webpay(token: str):
     return pagina('Ir a pagar', contenido, politica=politica, nonce=nonce)
 
 
-CAMPOS_RETORNO = ('token_ws', 'TBK_TOKEN', 'TBK_ORDEN_COMPRA', 'TBK_ID_SESION')
+CAMPOS_RETORNO = ('token_ws', 'TBK_TOKEN', 'TBK_ORDEN_COMPRA', 'TBK_ID_SESION', 'TBK_ID_SESSION')
 PARAMETROS_RETORNO = [{'name': campo, 'in': 'query', 'required': False, 'schema': {'type': 'string'}}
                       for campo in CAMPOS_RETORNO]
 RESPUESTAS_RETORNO = {
