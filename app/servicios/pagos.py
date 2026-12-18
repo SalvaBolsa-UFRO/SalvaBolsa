@@ -107,6 +107,8 @@ def preparar(vecino, pedido_id, datos, clave):
         else:
             operacion = conn.execute('SELECT * FROM salvabolsa.operaciones_pasarela WHERE pago_id=%s',
                                     (pago['id'],)).fetchone()
+            # Vuelve al último dispositivo que inició el pago: la web o la app.
+            conn.execute('UPDATE salvabolsa.pagos SET url_retorno=%s WHERE id=%s', (datos.urlRetorno, pago['id']))
         conn.execute("""UPDATE salvabolsa.pedidos SET aceptacion_version='1.0', aceptacion_at=%s
             WHERE id=%s""", (instante, pedido_id))
         auditoria.registrar(conn, actor_tipo='VECINO', actor_usuario_id=vecino,

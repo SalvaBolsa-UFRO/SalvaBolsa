@@ -350,3 +350,13 @@ def test_pg_guarda_url_retorno(pg, pedido):
     res = pagar(pg, pedido['pedidoId'])
     assert res.status_code == 201, res.text
     assert filas(pg, 'SELECT url_retorno FROM salvabolsa.pagos') == [{'url_retorno': CUERPO['urlRetorno']}]
+
+
+def test_pg_url_retorno_ultimo_inicio(pg, pedido):
+    # Empezó en la web y vuelve a pagar desde el teléfono: el pago vuelve a la app.
+    web = pagar(pg, pedido['pedidoId'], cuerpo=CUERPO | {'urlRetorno': 'https://web.test/vecino/resultado'})
+    app_movil = pagar(pg, pedido['pedidoId'], cuerpo=CUERPO | {'urlRetorno': 'salvabolsa://app/vecino/resultado'})
+    assert web.status_code == app_movil.status_code == 201
+    assert web.json()['sesionPagoId'] == app_movil.json()['sesionPagoId']
+    assert filas(pg, 'SELECT url_retorno FROM salvabolsa.pagos') == [
+        {'url_retorno': 'salvabolsa://app/vecino/resultado'}]
