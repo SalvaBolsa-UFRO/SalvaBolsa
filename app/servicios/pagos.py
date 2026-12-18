@@ -89,17 +89,18 @@ def preparar(vecino, pedido_id, datos, clave):
                 AND estado IN ('CREADO','PENDIENTE') AND vence_at>%s
                 ORDER BY creado_at,id LIMIT 1 FOR UPDATE""", (pedido_id, instante)).fetchone()
         if pago is None:
+            proveedor = pasarela.proveedor_pagos()
             externa = uuid5(NAMESPACE_URL, f'salvabolsa:pago:{vecino}:{clave}')
             pago = conn.execute("""INSERT INTO salvabolsa.pagos
                 (pedido_id,proveedor,idempotencia,monto_clp,vence_at,creado_at)
                 VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
-                (pedido_id, pasarela.PROVEEDOR, externa, pedido['total_clp'],
+                (pedido_id, proveedor, externa, pedido['total_clp'],
                  pedido['vence_retencion_at'], instante)).fetchone()
             auditar(conn, vecino, 'pagos', pago['id'], None, 'CREADO')
             operacion = conn.execute("""INSERT INTO salvabolsa.operaciones_pasarela
                 (tipo,pago_id,idempotencia,proveedor,reintentar_hasta,creada_at)
                 VALUES ('PAGO',%s,%s,%s,%s,%s) RETURNING *""",
-                (pago['id'], externa, pasarela.PROVEEDOR, pago['vence_at'], instante)).fetchone()
+                (pago['id'], externa, proveedor, pago['vence_at'], instante)).fetchone()
             auditar(conn, vecino, 'operaciones_pasarela', operacion['id'], None, 'PENDIENTE')
         else:
             operacion = conn.execute('SELECT * FROM salvabolsa.operaciones_pasarela WHERE pago_id=%s',
@@ -176,7 +177,7 @@ def iniciar(vecino, pedido_id, datos, clave):
     pedido, pago, intento = preparado
     sesion = None
     if pago['sesion_externa_id']:
-        sesion = pasarela.SesionExterna(pago['sesion_externa_id'], pasarela.url_sesion(pago['sesion_externa_id']))
+        sesion = pasarela.SesionExterna(pago['sesion_externa_id'], pasarela.url_sesion(pago['sesion_externa_id'], pago['proveedor']))
     else:
         try:
             sesion = pasarela.crear_sesion(pago_id=pago['id'], idempotencia=pago['idempotencia'],

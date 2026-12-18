@@ -1,9 +1,12 @@
-"""Simulador sin comunicaciones de red ni almacenamiento de datos de retorno."""
+"""Pasarela de pagos: Webpay Plus con SALVABOLSA_PASARELA=transbank o el simulador local."""
 from dataclasses import dataclass
 from hashlib import sha256
 from os import getenv
 from urllib.parse import quote
 
+from . import webpay
+
+# Proveedor del simulador; también es el de las transferencias y del webhook firmado.
 PROVEEDOR = 'SIMULADOR'
 
 
@@ -17,12 +20,25 @@ class SesionExterna:
     url: str
 
 
-def url_sesion(sesion_id):
+def proveedor_pagos():
+    return webpay.TRANSBANK if getenv('SALVABOLSA_PASARELA') == 'transbank' else PROVEEDOR
+
+
+def url_sesion(sesion_id, proveedor=PROVEEDOR):
+    if proveedor == webpay.TRANSBANK:
+        # Webpay exige un POST con token_ws: la API sirve la página que lo envía.
+        return webpay.url_api() + '/api/v1/pagos/webpay/' + quote(sesion_id, safe='') + '/ir'
     base = getenv('SALVABOLSA_PASARELA_URL', 'https://certificacion.pasarela.example/checkout')
     return base.rstrip('/') + '/' + quote(sesion_id, safe='')
 
 
 def crear_sesion(*, pago_id, idempotencia, numero_pedido, monto, vence_at, url_retorno):
+    if getenv('SALVABOLSA_PASARELA') == 'transbank':
+        try:
+            token = webpay.crear(pago_id=pago_id, numero_pedido=numero_pedido, monto=monto)
+            return SesionExterna(token, url_sesion(token, webpay.TRANSBANK))
+        except webpay.ErrorWebpay:
+            raise ErrorPasarela('Pasarela no disponible.') from None
     if getenv('SALVABOLSA_PASARELA') != 'simulador':
         raise ErrorPasarela('Pasarela no disponible.')
     sesion_id = 'ps_' + sha256(str(idempotencia).encode('ascii')).hexdigest()

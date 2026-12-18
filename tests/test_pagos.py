@@ -12,7 +12,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from app.esquemas.pago import AceptacionesPreCompra, IniciarPagoRequest, SesionPago
-from app.integraciones import pasarela
+from app.integraciones import pasarela, webpay
 from app.main import app
 from app.servicios import auditoria, pagos, reloj
 from app.nucleo.errores import ErrorAPI
@@ -301,3 +301,32 @@ def test_pg_fallo_auditoria_revierte(pg, pedido, monkeypatch, fase):
         monkeypatch.setattr(pasarela, 'crear_sesion', real)
         assert pagar(pg, pedido['pedidoId'], clave).status_code == 201
         assert len(filas(pg, 'SELECT id FROM salvabolsa.pagos')) == 1
+
+
+TOKEN = 'cd' * 32
+
+
+@pytest.fixture
+def transbank(monkeypatch):
+    monkeypatch.setenv('SALVABOLSA_PASARELA', 'transbank')
+    monkeypatch.setenv('SALVABOLSA_API_URL', 'http://api.test')
+    creadas = []
+    def crear(**kw):
+        creadas.append(kw)
+        return f'{len(creadas):02x}' * 32
+    monkeypatch.setattr(webpay, 'crear', crear)
+    return creadas
+
+
+def test_pg_transbank_guarda_proveedor(pg, pedido, transbank):
+    res = pagar(pg, pedido['pedidoId'])
+    assert res.status_code == 201, res.text
+    token = res.json()['sesionPagoId']
+    assert res.json()['urlPago'] == f'http://api.test/api/v1/pagos/webpay/{token}/ir'
+    pago, = filas(pg, 'SELECT * FROM salvabolsa.pagos')
+    assert (pago['proveedor'], pago['sesion_externa_id']) == ('TRANSBANK', token)
+    operacion, = filas(pg, 'SELECT * FROM salvabolsa.operaciones_pasarela')
+    assert operacion['proveedor'] == 'TRANSBANK'
+    assert transbank == [dict(pago_id=pago['id'], numero_pedido=pedido['numeroPedido'], monto=pedido['total'])]
+    otra = pagar(pg, pedido['pedidoId'])
+    assert otra.json()['urlPago'] == res.json()['urlPago'] and len(transbank) == 1
