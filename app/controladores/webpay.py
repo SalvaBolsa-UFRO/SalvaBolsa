@@ -4,7 +4,7 @@ import secrets
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.integraciones import webpay
 from app.servicios import pagos_webpay
@@ -30,6 +30,14 @@ def pagina(titulo, contenido, estado=200, politica=None, nonce=None):
     return HTMLResponse(cuerpo, status_code=estado, headers=cabeceras)
 
 
+def volver(url):
+    """Lleva al vecino a la página de resultado que pidió la web o la app al iniciar el pago."""
+    if not url:
+        return pagina('Pago terminado', '<h1>Este pago ya terminó</h1>'
+                      '<p>Revisa el estado de tu pedido en Mis rescates.</p>')
+    return RedirectResponse(url, status_code=303, headers={'Cache-Control': 'no-store'})
+
+
 def no_encontrado():
     return pagina('Pago no encontrado', '<h1>No encontramos este pago</h1>'
                   '<p>Revisa el estado de tu pedido en Mis rescates.</p>', 404)
@@ -43,6 +51,8 @@ def ir_a_webpay(token: str):
     pago = pagos_webpay.pago_por_token(token)
     if pago is None:
         return no_encontrado()
+    if pago['estado'] not in ('CREADO', 'PENDIENTE'):
+        return volver(pago['url_retorno'])
     # Webpay exige un POST con token_ws; la app y la web abren urlPago con GET.
     accion = webpay.url_formulario()
     origen = '{0.scheme}://{0.netloc}'.format(urlsplit(accion))

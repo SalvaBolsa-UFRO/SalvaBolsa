@@ -1739,6 +1739,8 @@ paths:
             text/html:
               schema:
                 type: string
+        '303':
+          description: El pago ya terminó; redirige a la `urlRetorno` con que se inició.
         '404':
           description: Token con formato inválido o sin pago de Transbank.
           content:

@@ -52,3 +52,17 @@ def test_pg_ir_formulario(pg, pagado):
 def test_pg_ir_token_desconocido_404(pg, pagado):
     res = ir(pg['cliente'], 'ef' * 32)
     assert res.status_code == 404 and res.headers['content-type'].startswith('text/html')
+
+
+@pytest.mark.parametrize('estado', ['RECHAZADO', 'VENCIDO', 'APROBADO'])
+def test_pg_ir_pago_terminado_redirige(pg, pagado, estado):
+    filas(pg, """UPDATE salvabolsa.pagos SET estado=%s,url_retorno='https://web.test/resultado',
+        aprobado_at=CASE WHEN %s='APROBADO' THEN now() END RETURNING id""", (estado, estado))
+    res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
+    assert res.status_code == 303 and res.headers['location'] == 'https://web.test/resultado'
+
+
+def test_pg_ir_pago_terminado_sin_url_retorno(pg, pagado):
+    filas(pg, "UPDATE salvabolsa.pagos SET estado='RECHAZADO',url_retorno=NULL RETURNING id")
+    res = ir(pg['cliente'], pagado['sesionPagoId'], follow_redirects=False)
+    assert res.status_code == 200 and 'Mis rescates' in res.text and 'token_ws' not in res.text
