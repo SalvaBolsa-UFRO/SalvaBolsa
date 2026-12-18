@@ -368,3 +368,15 @@ def test_pg_conciliar_sin_respuesta_no_cambia(pg, pagado, conciliacion, resultad
 def test_conciliar_limite_invalido(limite):
     with pytest.raises(ValueError):
         pagos_webpay.conciliar(limite)
+
+
+def test_pg_anulado_y_luego_token_ws_no_confirma(pg, pagado, webpay_responde):
+    # TBK_TOKEN no está autenticado: tras registrar la anulación no se captura el pago con commit,
+    # porque esa aprobación se descartaría como evento duplicado de 'tbk:{token}'.
+    llamadas = webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'P-orden-1', 'status=AUTHORIZED'))
+    pago_id, orden = ids_pago(pg)
+    token = pagado['sesionPagoId']
+    assert volver(pg['cliente'], TBK_TOKEN=token, TBK_ORDEN_COMPRA=orden, TBK_ID_SESION=pago_id).status_code == 303
+    assert volver(pg['cliente'], token_ws=token).status_code == 303
+    assert llamadas == []
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'RECHAZADO'}]

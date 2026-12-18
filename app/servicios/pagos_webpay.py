@@ -99,7 +99,9 @@ def retorno(parametros):
     if claves == {'token_ws'}:
         token = parametros['token_ws']
         pago = por_token(token)
-        if pago['estado'] != 'APROBADO':
+        # Aprobado o rechazado, el resultado de este token ya es final. Tras una anulación (TBK_TOKEN,
+        # sin autenticar) no se hace commit: esa aprobación se ignoraría como evento duplicado.
+        if pago['estado'] not in ('APROBADO', 'RECHAZADO'):
             # Llamada a Transbank fuera de toda transacción de la base de datos.
             sin_fallar(pago, lambda: aplicar(pago, webpay.confirmar(token), 'tbk:' + token))
         return pago['url_retorno']
