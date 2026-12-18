@@ -1759,12 +1759,32 @@ paths:
         que `recibirEventoPago`: un mismo token tiene un solo efecto aunque la página se recargue. Después redirige
         (`303`) a la `urlRetorno` con que se inició el pago, donde la web o la app consultan el pedido.
         Si Transbank no responde, el pago queda pendiente y el planificador lo concilia.
+        Con `TBK_TOKEN` (el vecino anuló, o vuelve desde la página de error de Webpay) no hay commit: el pago queda
+        rechazado y el vecino puede reintentar con una nueva `X-Idempotency-Key`.
       security: []
       parameters:
         - name: token_ws
           in: query
           required: false
           description: Token de la transacción de Webpay (vuelta normal).
+          schema:
+            type: string
+        - name: TBK_TOKEN
+          in: query
+          required: false
+          description: Token cuando el vecino anula en el formulario o vuelve desde la página de error.
+          schema:
+            type: string
+        - name: TBK_ORDEN_COMPRA
+          in: query
+          required: false
+          description: Orden de compra (`buy_order`) de la transacción.
+          schema:
+            type: string
+        - name: TBK_ID_SESION
+          in: query
+          required: false
+          description: Identificador de sesión (`session_id`), que es el id del pago.
           schema:
             type: string
       responses:
@@ -1806,6 +1826,12 @@ paths:
               type: object
               properties:
                 token_ws:
+                  type: string
+                TBK_TOKEN:
+                  type: string
+                TBK_ORDEN_COMPRA:
+                  type: string
+                TBK_ID_SESION:
                   type: string
       responses:
         '200':

@@ -79,7 +79,9 @@ def ir_a_webpay(token: str):
     return pagina('Ir a pagar', contenido, politica=politica, nonce=nonce)
 
 
-PARAMETROS_RETORNO = [{'name': 'token_ws', 'in': 'query', 'required': False, 'schema': {'type': 'string'}}]
+CAMPOS_RETORNO = ('token_ws', 'TBK_TOKEN', 'TBK_ORDEN_COMPRA', 'TBK_ID_SESION')
+PARAMETROS_RETORNO = [{'name': campo, 'in': 'query', 'required': False, 'schema': {'type': 'string'}}
+                      for campo in CAMPOS_RETORNO]
 RESPUESTAS_RETORNO = {
     200: {'description': 'Con urlRetorno salvabolsa://, página con el enlace que abre la app.',
           'content': {'text/html': {'schema': {'type': 'string'}}}},
@@ -123,7 +125,7 @@ async def volver_de_webpay(request: Request):
 @router.post('/retorno', operation_id='volverDeWebpayPost', status_code=303, response_class=HTMLResponse,
              responses=RESPUESTAS_RETORNO, openapi_extra={'security': [], 'requestBody': {
                  'required': False, 'content': {'application/x-www-form-urlencoded': {'schema': {
-                     'type': 'object', 'properties': {'token_ws': {'type': 'string'}}}}}}})
+                     'type': 'object', 'properties': {c: {'type': 'string'} for c in CAMPOS_RETORNO}}}}}})
 async def volver_de_webpay_post(request: Request):
     # Webpay envía un formulario chico: se lee sin python-multipart y con límites.
     if request.headers.get('content-type', '').split(';')[0].strip() != 'application/x-www-form-urlencoded':

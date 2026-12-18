@@ -51,19 +51,40 @@ def invalida():
     return ErrorAPI(400, 'VALIDACION_ESQUEMA', 'La vuelta desde Webpay no es válida.')
 
 
-def retorno(parametros):
-    """Vuelta del navegador desde Webpay. Devuelve la URL a la que se manda al vecino."""
-    token = parametros.get('token_ws')
-    if set(parametros) != {'token_ws'} or not webpay.TOKEN.fullmatch(token):
+def aplicar_sin_fallar(pago, obtener, event_id):
+    """El vecino vuelve aunque falle Transbank o la base: la conciliación reconsulta el pago."""
+    try:
+        aplicar(pago, obtener(), event_id)
+    except Exception:
+        logger.error('Webpay: no se pudo aplicar la vuelta del pago %s.', pago['id'])
+
+
+def por_token(token):
+    if not isinstance(token, str) or not webpay.TOKEN.fullmatch(token):
         raise invalida()
     pago = pago_por_token(token)
     if pago is None:
         raise ErrorAPI(404, 'RECURSO_NO_ENCONTRADO', 'No se encontró el pago.')
-    if pago['estado'] != 'APROBADO':
-        try:
+    return pago
+
+
+ANULADO = {'TBK_TOKEN', 'TBK_ORDEN_COMPRA', 'TBK_ID_SESION', 'token_ws'}
+
+
+def retorno(parametros):
+    """Vuelta del navegador desde Webpay. Devuelve la URL a la que se manda al vecino."""
+    claves = set(parametros)
+    if 'TBK_TOKEN' in claves and claves <= ANULADO:
+        # Anuló en el formulario (o volvió desde la página de error): no se hace commit.
+        pago = por_token(parametros['TBK_TOKEN'])
+        aplicar_sin_fallar(pago, lambda: webpay.Resultado('RECHAZADO', detalle='ANULADO_EN_WEBPAY'),
+                           'tbk:' + parametros['TBK_TOKEN'])
+        return pago['url_retorno']
+    if claves == {'token_ws'}:
+        token = parametros['token_ws']
+        pago = por_token(token)
+        if pago['estado'] != 'APROBADO':
             # Llamada a Transbank fuera de toda transacción de la base de datos.
-            aplicar(pago, webpay.confirmar(token), 'tbk:' + token)
-        except Exception:
-            # El vecino vuelve igual: el resultado se reconsulta en la conciliación.
-            logger.error('Webpay: falló la confirmación del pago %s.', pago['id'])
-    return pago['url_retorno']
+            aplicar_sin_fallar(pago, lambda: webpay.confirmar(token), 'tbk:' + token)
+        return pago['url_retorno']
+    raise invalida()

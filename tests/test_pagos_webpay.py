@@ -241,3 +241,40 @@ def test_pg_retorno_monto_distinto_no_cambia_pago(pg, pagado, webpay_responde):
     assert res.status_code == 303 and res.headers['location'] == RESULTADO
     assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'PENDIENTE'}]
     assert movimientos(pg) == [] and filas(pg, 'SELECT id FROM salvabolsa.eventos_pasarela') == []
+
+
+def ids_pago(pg):
+    pago, = filas(pg, 'SELECT p.id,pe.numero FROM salvabolsa.pagos p JOIN salvabolsa.pedidos pe ON pe.id=p.pedido_id')
+    return str(pago['id']), webpay.orden_compra(pago['numero'], pago['id'])
+
+
+@pytest.mark.parametrize('metodo', ['get', 'post'])
+def test_pg_anulado_rechaza_y_permite_reintentar(pg, pagado, pedido, webpay_responde, metodo):  # noqa: F811
+    llamadas = webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'x', 'no debe usarse'))
+    pago_id, orden = ids_pago(pg)
+    datos = dict(TBK_TOKEN=pagado['sesionPagoId'], TBK_ORDEN_COMPRA=orden, TBK_ID_SESION=pago_id)
+    if metodo == 'get':
+        res = volver(pg['cliente'], **datos)
+    else:
+        res = volver_post(pg['cliente'], '&'.join(f'{k}={v}' for k, v in datos.items()))
+    assert res.status_code == 303 and res.headers['location'] == RESULTADO
+    assert llamadas == []  # Anular no requiere commit.
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'RECHAZADO'}]
+    assert filas(pg, 'SELECT evento_externo_id FROM salvabolsa.eventos_pasarela') == [
+        {'evento_externo_id': 'tbk:' + pagado['sesionPagoId']}]
+    assert pagar(pg, pedido['pedidoId']).status_code == 201
+
+
+def test_pg_error_con_token_ws_y_tbk_token_es_anulado(pg, pagado, webpay_responde):
+    llamadas = webpay_responde(webpay.Resultado('APROBADO', pagado['monto'], 'x', 'no debe usarse'))
+    pago_id, orden = ids_pago(pg)
+    token = pagado['sesionPagoId']
+    res = volver(pg['cliente'], token_ws=token, TBK_TOKEN=token, TBK_ORDEN_COMPRA=orden, TBK_ID_SESION=pago_id)
+    assert res.status_code == 303 and llamadas == []
+    assert filas(pg, 'SELECT estado FROM salvabolsa.pagos') == [{'estado': 'RECHAZADO'}]
+
+
+@pytest.mark.parametrize('parametros', [{'TBK_TOKEN': 'corto'}, {'TBK_TOKEN': 'ab' * 32, 'otro': '1'}])
+def test_retorno_anulado_invalido_400(cliente, parametros):
+    assert volver(cliente, **parametros).status_code == 400
+    psycopg.connect.assert_not_called()
